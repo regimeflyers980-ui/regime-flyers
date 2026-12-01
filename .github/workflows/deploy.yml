@@ -30,22 +30,21 @@ jobs:
         working-directory: ./system
         run: cargo build --release --target x86_64-unknown-linux-musl
 
-      - name: Deploy via Native SSH & Rsync
+      # --- PERMANENT DEPLOYMENT SCRIPT ---
+      - name: Deploy to Debian VM
         run: |
           # 1. Setup SSH Key
           mkdir -p ~/.ssh
           echo "${{ secrets.DEBIAN_SSH_KEY }}" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
 
-          # 2. Clean the IP
+          # 2. Clean the IP secret of any hidden newlines
           IP=$(echo "${{ secrets.TAILSCALE_VM_IP }}" | tr -d '[:space:]')
-          echo "Deploying to IP: $IP"
+          echo "Deploying to $IP"
 
-          # 3. Add to known_hosts (with verbose output)
-          ssh-keyscan -vvv -H $IP >> ~/.ssh/known_hosts 2>&1
-
-          # 4. Run Rsync with verbose SSH debug (-v)
-          timeout 60 rsync -avz -e "ssh -v -o StrictHostKeyChecking=no -o ConnectTimeout=10" \
+          # 3. Use rsync with StrictHostKeyChecking=accept-new
+          #    This bypasses the need for ssh-keyscan entirely.
+          timeout 60 rsync -avz --delete -e "ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10" \
             ./system/target/x86_64-unknown-linux-musl/release/regime_flyers \
             ./system/templates \
             fanuel@$IP:/home/fanuel/deploy/
@@ -53,6 +52,6 @@ jobs:
       - name: Restart Systemd Service
         run: |
           IP=$(echo "${{ secrets.TAILSCALE_VM_IP }}" | tr -d '[:space:]')
-          timeout 60 ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 fanuel@$IP << 'EOF'
+          timeout 60 ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 fanuel@$IP << 'EOF'
             sudo systemctl restart regime-flyers
           EOF
