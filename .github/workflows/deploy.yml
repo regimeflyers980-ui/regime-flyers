@@ -30,33 +30,28 @@ jobs:
         working-directory: ./system
         run: cargo build --release --target x86_64-unknown-linux-musl
 
-      # NATIVE DEPLOYMENT (NO BUGGY EXTERNAL ACTIONS)
       - name: Deploy via Native SSH & Rsync
         run: |
           # 1. Setup SSH Key securely
           mkdir -p ~/.ssh
-          echo "${{ secrets.ALPINE_SSH_KEY }}" > ~/.ssh/id_ed25519
+          echo "${{ secrets.DEBIAN_SSH_KEY }}" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
 
           # 2. Clean the IP secret of any hidden newlines
           IP=$(echo "${{ secrets.TAILSCALE_VM_IP }}" | tr -d '[:space:]')
 
-          # 3. Add VM to known_hosts to prevent handshake prompts (Fixes the EOF error)
+          # 3. Add VM to known_hosts to prevent handshake prompts
           ssh-keyscan -H $IP >> ~/.ssh/known_hosts 2>/dev/null
 
-          # 4. Use Rsync to copy files (Fails fast if network drops)
+          # 4. Use Rsync to copy files
           timeout 60 rsync -avz -e "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10" \
             ./system/target/x86_64-unknown-linux-musl/release/regime_flyers \
             ./system/templates \
-            ${{ secrets.ALPINE_USER }}@$IP:/home/regimeflyers/deploy/
+            fanuel@$IP:/home/fanuel/deploy/
 
-      - name: Restart OpenRC Service
+      - name: Restart Systemd Service
         run: |
           IP=$(echo "${{ secrets.TAILSCALE_VM_IP }}" | tr -d '[:space:]')
-          timeout 60 ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 ${{ secrets.ALPINE_USER }}@$IP << 'EOF'
-            sudo chmod +x /home/regimeflyers/deploy/regime_flyers
-            sudo cp /home/regimeflyers/deploy/regime_flyers /usr/local/bin/regime_flyers
-            sudo mkdir -p /usr/local/bin/templates
-            sudo cp -r /home/regimeflyers/deploy/templates/* /usr/local/bin/templates/
-            sudo rc-service regime-flyers restart
+          timeout 60 ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 fanuel@$IP << 'EOF'
+            sudo systemctl restart regime-flyers
           EOF
