@@ -32,19 +32,20 @@ jobs:
 
       - name: Deploy via Native SSH & Rsync
         run: |
-          # 1. Setup SSH Key securely
+          # 1. Setup SSH Key
           mkdir -p ~/.ssh
           echo "${{ secrets.DEBIAN_SSH_KEY }}" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
 
-          # 2. Clean the IP secret of any hidden newlines
+          # 2. Clean the IP
           IP=$(echo "${{ secrets.TAILSCALE_VM_IP }}" | tr -d '[:space:]')
+          echo "Deploying to IP: $IP"
 
-          # 3. Add VM to known_hosts to prevent handshake prompts
-          ssh-keyscan -H $IP >> ~/.ssh/known_hosts 2>/dev/null
+          # 3. Add to known_hosts (with verbose output)
+          ssh-keyscan -vvv -H $IP >> ~/.ssh/known_hosts 2>&1
 
-          # 4. Use Rsync to copy files
-          timeout 60 rsync -avz -e "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10" \
+          # 4. Run Rsync with verbose SSH debug (-v)
+          timeout 60 rsync -avz -e "ssh -v -o StrictHostKeyChecking=no -o ConnectTimeout=10" \
             ./system/target/x86_64-unknown-linux-musl/release/regime_flyers \
             ./system/templates \
             fanuel@$IP:/home/fanuel/deploy/
