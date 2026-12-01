@@ -18,3 +18,4 @@ Access the site at http://localhost.
 ## Development (Local)
 - Backend: `cd backend && cargo run`
 - Frontend: `cd frontend && npm run dev`
+
