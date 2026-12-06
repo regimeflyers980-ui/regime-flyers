@@ -21,7 +21,7 @@ pub struct DashboardTemplate {
     pub tenants: Vec<Tenant>,
     pub meter_options: Vec<MeterOption>,
     pub master_table: Vec<FullPropertyView>,
-    pub water_rate: String, // NEW
+    pub water_rate: String,
 }
 
 pub async fn dashboard(
@@ -48,6 +48,7 @@ pub async fn dashboard(
          ORDER BY m.meter_number"
     ).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    // Added total_cost calculation in SQL
     let master_table: Vec<FullPropertyView> = sqlx::query_as(
         "SELECT 
             t.id as tenant_id,
@@ -61,7 +62,8 @@ pub async fn dashboard(
             m.meter_number,
             r.previous_units::float8 as previous_units,
             r.current_units::float8 as current_units,
-            r.units_used::float8 as units_used
+            r.units_used::float8 as units_used,
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_cost
          FROM houses h
          LEFT JOIN floors f ON h.id = f.house_id
          LEFT JOIN tenants t ON f.id = t.floor_id
@@ -75,7 +77,6 @@ pub async fn dashboard(
          ORDER BY h.house_number, f.floor_no, t.full_name"
     ).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    // NEW: Fetch the water rate
     let water_rate: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'water_rate'")
         .fetch_one(&pool)
         .await
@@ -91,11 +92,9 @@ pub async fn update_settings(
     user: AuthUser, State(pool): State<PgPool>, Form(form): Form<SettingsForm>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
-    
     sqlx::query("UPDATE settings SET value = $1 WHERE key = 'water_rate'")
         .bind(&form.water_rate)
         .execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        
     Ok(Redirect::to("/admin"))
 }
 
@@ -139,18 +138,11 @@ pub async fn add_reading(
     user: AuthUser, State(pool): State<PgPool>, Form(form): Form<ReadingForm>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
-    
-    let result = sqlx::query(
+    sqlx::query(
         "INSERT INTO meter_readings (meter_id, previous_units, current_units, source, created_by) VALUES ($1, $2, $3, 'MANUAL', $4)"
     )
     .bind(form.meter_id).bind(form.previous_units).bind(form.current_units).bind(user.id)
-    .execute(&pool).await;
-
-    if let Err(e) = result {
-        tracing::error!("Failed to add reading: {:?}", e);
-        return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
-    }
-    
+    .execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Redirect::to("/admin"))
 }
 
@@ -158,23 +150,12 @@ pub async fn confirm_ocr_reading(
     user: AuthUser, State(pool): State<PgPool>, Form(form): Form<ConfirmOcrForm>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
-    
-    let result = sqlx::query(
+    sqlx::query(
         "INSERT INTO meter_readings (meter_id, previous_units, current_units, source, image_path, created_by) 
          VALUES ($1, $2, $3, 'OCR_SCAN', $4, $5)"
     )
-    .bind(form.meter_id)
-    .bind(form.previous_units)
-    .bind(form.current_units)
-    .bind(&form.image_path)
-    .bind(user.id)
-    .execute(&pool).await;
-
-    if let Err(e) = result {
-        tracing::error!("Failed to save OCR reading: {:?}", e);
-        return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
-    }
-    
+    .bind(form.meter_id).bind(form.previous_units).bind(form.current_units).bind(&form.image_path).bind(user.id)
+    .execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Redirect::to("/admin"))
 }
 
@@ -195,8 +176,7 @@ pub async fn create_tenant_account(
         .bind(tenant_id).fetch_one(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let email = format!("{}@tenant.regime", tenant.0.to_lowercase().replace(" ", ""));
-    let default_password = "Tenant123!";
-    let password_hash = hash_password(default_password);
+    let password_hash = hash_password("Tenant123!");
 
     let user_id: Uuid = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash, role, full_name) VALUES ($1, $2, 'TENANT', $3) RETURNING id"
@@ -204,23 +184,24 @@ pub async fn create_tenant_account(
 
     sqlx::query("UPDATE tenants SET user_id = $1 WHERE id = $2")
         .bind(user_id).bind(tenant_id).execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
     Ok(Redirect::to("/admin"))
 }
 
+// Includes total_cost in the notification
 pub async fn notify_tenant(
     user: AuthUser, State(pool): State<PgPool>, Path(tenant_id): Path<Uuid>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
 
-    let data: Option<(String, Option<String>, Option<String>, Option<f64>, Option<f64>, Option<f64>)> = sqlx::query_as(
+    let data: Option<(String, Option<String>, Option<String>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = sqlx::query_as(
         "SELECT 
             t.full_name, 
             t.phone, 
             m.meter_number,
             r.previous_units::float8, 
             r.current_units::float8, 
-            r.units_used::float8
+            r.units_used::float8,
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8
          FROM tenants t
          LEFT JOIN water_meters m ON t.id = m.tenant_id
          LEFT JOIN LATERAL (
@@ -231,24 +212,21 @@ pub async fn notify_tenant(
          ) r ON true
          WHERE t.id = $1"
     )
-    .bind(tenant_id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .bind(tenant_id).fetch_optional(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    if let Some((name, phone, meter, prev, curr, used)) = data {
-        if let (Some(m), Some(p), Some(c), Some(u)) = (meter, prev, curr, used) {
+    if let Some((name, phone, meter, prev, curr, used, cost)) = data {
+        if let (Some(m), Some(p), Some(c), Some(u), Some(cost_val)) = (meter, prev, curr, used, cost) {
             tracing::info!("==================================================");
             tracing::info!("📧 SENDING NOTIFICATION TO CLIENT");
             tracing::info!("To: {} (Phone: {})", name, phone.unwrap_or("N/A".into()));
             tracing::info!("Meter: {}", m);
             tracing::info!("Previous: {} | Current: {} | Units Used: {}", p, c, u);
-            tracing::info!("Message: Hello {}, your water consumption for meter {} is {} units.", name, m, u);
+            tracing::info!("Total Amount Due: ${:.2}", cost_val);
+            tracing::info!("Message: Hello {}, your water bill is ${:.2} for {} units.", name, cost_val, u);
             tracing::info!("==================================================");
         } else {
             tracing::warn!("Cannot notify {}: No meter or reading data available.", name);
         }
     }
-
     Ok(Redirect::to("/admin"))
 }

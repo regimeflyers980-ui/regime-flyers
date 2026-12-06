@@ -38,6 +38,7 @@
                         <th>Previous Units</th>
                         <th>Current Units</th>
                         <th>Units Used</th>
+                        <th>Total Bill</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -48,6 +49,7 @@
                         <td>{{ r.previous_units }}</td>
                         <td>{{ r.current_units }}</td>
                         <td><strong style="color: var(--primary-blue);">{{ r.units_used }}</strong></td>
+                        <td><strong style="color: #16a34a;">${{ r.total_cost }}</strong></td>
                     </tr>
                     {% endfor %}
                 </tbody>

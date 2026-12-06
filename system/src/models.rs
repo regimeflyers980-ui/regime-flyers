@@ -96,6 +96,7 @@ pub struct FullPropertyView {
     pub previous_units: Option<f64>,
     pub current_units: Option<f64>,
     pub units_used: Option<f64>,
+    pub total_cost: Option<f64>,
 }
 
 #[derive(FromRow, Serialize)]
@@ -105,6 +106,7 @@ pub struct PortalReading {
     pub previous_units: f64,
     pub current_units: f64,
     pub units_used: f64,
+    pub total_cost: f64,
 }
 
 #[derive(Serialize, Deserialize)]

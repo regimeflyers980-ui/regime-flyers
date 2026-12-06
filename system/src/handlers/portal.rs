@@ -15,29 +15,28 @@ pub async fn dashboard(
     user: AuthUser,
     State(pool): State<PgPool>,
 ) -> Result<Html<String>, AppError> {
-    // If an admin lands here, kick them back to admin dashboard
     if user.role == "ADMIN" {
         return Err(Redirect::to("/admin").into());
     }
 
     let tenant_name: String = sqlx::query_scalar("SELECT full_name FROM tenants WHERE user_id = $1")
-        .bind(user.id)
-        .fetch_one(&pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(user.id).fetch_one(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let readings: Vec<PortalReading> = sqlx::query_as(
-        "SELECT m.meter_number, r.reading_date, r.previous_units::float8, r.current_units::float8, r.units_used::float8
+        "SELECT 
+            m.meter_number, 
+            r.reading_date, 
+            r.previous_units::float8, 
+            r.current_units::float8, 
+            r.units_used::float8,
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_cost
          FROM meter_readings r
          JOIN water_meters m ON r.meter_id = m.id
          JOIN tenants t ON m.tenant_id = t.id
          WHERE t.user_id = $1
          ORDER BY r.reading_date DESC"
     )
-    .bind(user.id)
-    .fetch_all(&pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .bind(user.id).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let tpl = PortalTemplate { tenant_name, readings };
     Ok(Html(tpl.render().unwrap()))
