@@ -14,24 +14,43 @@
         
         .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }
         
-        /* Flexible 3-Column Layout */
+        /* The Grid */
         .grid-3-col { 
             display: grid; 
             grid-template-columns: repeat(3, 1fr); 
             gap: 1.5rem; 
             margin-bottom: 2rem; 
-            align-items: start; 
         }
         
-        .card { background: var(--bg-white); padding: 1.25rem; border-radius: 12px; box-shadow: 0 4px 6px rgba(4, 60, 188, 0.1); border-top: 4px solid var(--primary-blue); margin-bottom: 1.5rem; }
-        .card:last-child { margin-bottom: 0; }
+        /* Flex Column to stretch cards evenly */
+        .col { 
+            display: flex; 
+            flex-direction: column; 
+            gap: 1.5rem; 
+        }
+        
+        /* Cards will grow to fill vertical space */
+        .card { 
+            background: var(--bg-white); 
+            padding: 1.25rem; 
+            border-radius: 12px; 
+            box-shadow: 0 4px 6px rgba(4, 60, 188, 0.1); 
+            border-top: 4px solid var(--primary-blue); 
+            flex-grow: 1; /* Stretches to fill the column height */
+            display: flex;
+            flex-direction: column;
+        }
+        
+        /* Push buttons to the bottom of the card */
+        .card form { flex-grow: 1; display: flex; flex-direction: column; }
+        .card form button { margin-top: auto; }
         
         input, select { width: 100%; padding: 0.6rem; margin-bottom: 0.75rem; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem; }
         input:focus, select:focus { outline: none; border-color: var(--accent-cyan); box-shadow: 0 0 0 3px rgba(20, 210, 250, 0.2); }
         
         button { padding: 0.6rem 1rem; background: var(--primary-blue); color: white; border: none; border-radius: 6px; cursor: pointer; width: 100%; font-weight: 600; font-size: 0.9rem; transition: all 0.2s; }
         button:hover { background: var(--blue-violet); transform: translateY(-1px); }
-        .btn-logout { background: #dc2626; width: auto; }
+        .btn-logout { background: #dc2626; width: auto; margin-top: 0; }
         .btn-logout:hover { background: #b91c1c; }
         .btn-accent { background: var(--accent-cyan); color: var(--primary-blue); }
         .btn-accent:hover { background: #0ea5e9; color: white; }
@@ -63,8 +82,8 @@
     </div>
 
     <div class="grid-3-col">
-        <!-- Column 1: Properties & Settings -->
-        <div>
+        <!-- Column 1: Properties -->
+        <div class="col">
             <div class="card">
                 <h2>Add House</h2>
                 <form method="post" action="/admin/houses">
@@ -88,6 +107,24 @@
                     <button type="submit">Add Floor</button>
                 </form>
             </div>
+        </div>
+
+        <!-- Column 2: Tenants & Settings -->
+        <div class="col">
+            <div class="card">
+                <h2>Register Tenant</h2>
+                <form method="post" action="/admin/tenants">
+                    <select name="floor_id" required>
+                        <option value="">Select Floor...</option>
+                        {% for floor in floor_options %}
+                        <option value="{{ floor.id }}">House {{ floor.house_number }} - Floor {{ floor.floor_no }}</option>
+                        {% endfor %}
+                    </select>
+                    <input type="text" name="full_name" placeholder="Full Name" required>
+                    <input type="text" name="phone" placeholder="Phone Number" required>
+                    <button type="submit" class="btn-accent">Add Tenant</button>
+                </form>
+            </div>
 
             <div class="card">
                 <h2>System Settings</h2>
@@ -106,23 +143,8 @@
             </div>
         </div>
 
-        <!-- Column 2: Tenants & Meters -->
-        <div>
-            <div class="card">
-                <h2>Register Tenant</h2>
-                <form method="post" action="/admin/tenants">
-                    <select name="floor_id" required>
-                        <option value="">Select Floor...</option>
-                        {% for floor in floor_options %}
-                        <option value="{{ floor.id }}">House {{ floor.house_number }} - Floor {{ floor.floor_no }}</option>
-                        {% endfor %}
-                    </select>
-                    <input type="text" name="full_name" placeholder="Full Name" required>
-                    <input type="text" name="phone" placeholder="Phone Number" required>
-                    <button type="submit" class="btn-accent">Add Tenant</button>
-                </form>
-            </div>
-
+        <!-- Column 3: Readings -->
+        <div class="col">
             <div class="card">
                 <h2>Register Water Meter</h2>
                 <form method="post" action="/admin/meters">
@@ -136,10 +158,7 @@
                     <button type="submit" class="btn-accent">Register Meter</button>
                 </form>
             </div>
-        </div>
 
-        <!-- Column 3: Readings & OCR -->
-        <div>
             <div class="card">
                 <h2>Manual Reading</h2>
                 <form method="post" action="/admin/readings">
