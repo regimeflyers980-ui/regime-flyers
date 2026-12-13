@@ -1,175 +1,61 @@
 <!DOCTYPE html>
 <html>
-
 <head>
     <title>Admin Dashboard - Regime Flyers</title>
     <style>
         :root {
-            --primary-blue: #043cbc;
-            --accent-cyan: #14d2fa;
-            --bg-light-blue: #d0ecfc;
-            --bg-white: #ffffff;
-            --text-dark: #1f2937;
-            --blue-violet: #5b21b6;
+            --primary-blue: #043cbc; --accent-cyan: #14d2fa; --bg-light-blue: #d0ecfc;
+            --bg-white: #ffffff; --text-dark: #1f2937; --blue-violet: #5b21b6; 
         }
-
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background-color: var(--bg-light-blue);
-            color: var(--text-dark);
-            margin: 0;
-            padding: 2rem;
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: var(--bg-light-blue); color: var(--text-dark); margin: 0; padding: 2rem; }
+        h1, h2, h3 { color: var(--primary-blue); margin-top: 0; }
+        h1 { font-size: 2rem; font-weight: 700; }
+        h2 { font-size: 1.1rem; border-bottom: 2px solid var(--bg-light-blue); padding-bottom: 0.5rem; margin-bottom: 1rem; text-transform: uppercase; letter-spacing: 0.5px; }
+        
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }
+        
+        /* Flexible 3-Column Layout */
+        .grid-3-col { 
+            display: grid; 
+            grid-template-columns: repeat(3, 1fr); 
+            gap: 1.5rem; 
+            margin-bottom: 2rem; 
+            align-items: start; 
         }
-
-        h1,
-        h2,
-        h3 {
-            color: var(--primary-blue);
-            margin-top: 0;
-        }
-
-        h1 {
-            font-size: 2rem;
-            font-weight: 700;
-        }
-
-        h2 {
-            font-size: 1.1rem;
-            border-bottom: 2px solid var(--bg-light-blue);
-            padding-bottom: 0.5rem;
-            margin-bottom: 1rem;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        .header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 2rem;
-        }
-
-        /* 3-Column Layout for Forms */
-        .grid-3-col {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 1.5rem;
-            margin-bottom: 2rem;
-            align-items: start;
-        }
-
-        .card {
+        
+        .card { background: var(--bg-white); padding: 1.25rem; border-radius: 12px; box-shadow: 0 4px 6px rgba(4, 60, 188, 0.1); border-top: 4px solid var(--primary-blue); margin-bottom: 1.5rem; }
+        .card:last-child { margin-bottom: 0; }
+        
+        input, select { width: 100%; padding: 0.6rem; margin-bottom: 0.75rem; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem; }
+        input:focus, select:focus { outline: none; border-color: var(--accent-cyan); box-shadow: 0 0 0 3px rgba(20, 210, 250, 0.2); }
+        
+        button { padding: 0.6rem 1rem; background: var(--primary-blue); color: white; border: none; border-radius: 6px; cursor: pointer; width: 100%; font-weight: 600; font-size: 0.9rem; transition: all 0.2s; }
+        button:hover { background: var(--blue-violet); transform: translateY(-1px); }
+        .btn-logout { background: #dc2626; width: auto; }
+        .btn-logout:hover { background: #b91c1c; }
+        .btn-accent { background: var(--accent-cyan); color: var(--primary-blue); }
+        .btn-accent:hover { background: #0ea5e9; color: white; }
+        
+        /* Flexible Master Table */
+        .table-container { 
+            overflow-x: auto; 
+            width: 100%; 
             background: var(--bg-white);
-            padding: 1.25rem;
             border-radius: 12px;
             box-shadow: 0 4px 6px rgba(4, 60, 188, 0.1);
             border-top: 4px solid var(--primary-blue);
-            margin-bottom: 1.5rem;
         }
-
-        input,
-        select {
-            width: 100%;
-            padding: 0.6rem;
-            margin-bottom: 0.75rem;
-            box-sizing: border-box;
-            border: 1px solid #cbd5e1;
-            border-radius: 6px;
-            font-size: 0.9rem;
-        }
-
-        input:focus,
-        select:focus {
-            outline: none;
-            border-color: var(--accent-cyan);
-            box-shadow: 0 0 0 3px rgba(20, 210, 250, 0.2);
-        }
-
-        button {
-            padding: 0.6rem 1rem;
-            background: var(--primary-blue);
-            color: white;
-            border: none;
-            border-radius: 6px;
-            cursor: pointer;
-            width: 100%;
-            font-weight: 600;
-            font-size: 0.9rem;
-            transition: all 0.2s;
-        }
-
-        button:hover {
-            background: var(--blue-violet);
-            transform: translateY(-1px);
-        }
-
-        .btn-logout {
-            background: #dc2626;
-            width: auto;
-        }
-
-        .btn-logout:hover {
-            background: #b91c1c;
-        }
-
-        .btn-accent {
-            background: var(--accent-cyan);
-            color: var(--primary-blue);
-        }
-
-        .btn-accent:hover {
-            background: #0ea5e9;
-            color: white;
-        }
-
-        /* Master Table */
-        .table-container {
-            overflow-x: auto;
-        }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 0.95rem;
-        }
-
-        th {
-            background-color: var(--primary-blue);
-            color: white;
-            text-align: left;
-            padding: 1rem;
-            font-weight: 600;
-        }
-
-        td {
-            padding: 1rem;
-            border-bottom: 1px solid #e2e8f0;
-            vertical-align: top;
-        }
-
-        tr:nth-child(even) {
-            background-color: #f8fafc;
-        }
-
-        tr:hover {
-            background-color: #eff6ff;
-        }
+        table { width: 100%; border-collapse: collapse; font-size: 0.95rem; white-space: nowrap; }
+        th { background-color: var(--primary-blue); color: white; text-align: left; padding: 1rem; font-weight: 600; }
+        td { padding: 1rem; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+        tr:nth-child(even) { background-color: #f8fafc; }
+        tr:hover { background-color: #eff6ff; }
 
         /* Responsive */
-        @media (max-width: 1024px) {
-            .grid-3-col {
-                grid-template-columns: 1fr 1fr;
-            }
-        }
-
-        @media (max-width: 768px) {
-            .grid-3-col {
-                grid-template-columns: 1fr;
-            }
-        }
+        @media (max-width: 1024px) { .grid-3-col { grid-template-columns: 1fr 1fr; } }
+        @media (max-width: 768px) { .grid-3-col { grid-template-columns: 1fr; } }
     </style>
 </head>
-
 <body>
     <div class="header">
         <h1>Regime Flyers Dashboard</h1>
@@ -177,7 +63,7 @@
     </div>
 
     <div class="grid-3-col">
-        <!-- Column 1: Properties -->
+        <!-- Column 1: Properties & Settings -->
         <div>
             <div class="card">
                 <h2>Add House</h2>
@@ -202,9 +88,25 @@
                     <button type="submit">Add Floor</button>
                 </form>
             </div>
+
+            <div class="card">
+                <h2>System Settings</h2>
+                <form method="post" action="/admin/settings">
+                    <label style="font-size: 0.85rem; font-weight: bold; color: var(--text-dark);">Water Rate per Unit (USD)</label>
+                    <input type="number" step="0.01" id="water_rate_usd" name="water_rate" value="{{ water_rate }}" required>
+                    
+                    <label style="font-size: 0.85rem; font-weight: bold; color: var(--text-dark);">Exchange Rate (USD to KES)</label>
+                    <input type="number" step="0.01" id="exchange_rate" name="exchange_rate" value="{{ exchange_rate }}" required>
+                    
+                    <label style="font-size: 0.85rem; font-weight: bold; color: var(--text-dark);">Water Rate per Unit (KES)</label>
+                    <input type="number" step="0.01" id="water_rate_kes" required>
+                    
+                    <button type="submit" style="background: var(--blue-violet);">Update Rates</button>
+                </form>
+            </div>
         </div>
 
-        <!-- Column 2: Tenants -->
+        <!-- Column 2: Tenants & Meters -->
         <div>
             <div class="card">
                 <h2>Register Tenant</h2>
@@ -212,8 +114,7 @@
                     <select name="floor_id" required>
                         <option value="">Select Floor...</option>
                         {% for floor in floor_options %}
-                        <option value="{{ floor.id }}">House {{ floor.house_number }} - Floor {{ floor.floor_no }}
-                        </option>
+                        <option value="{{ floor.id }}">House {{ floor.house_number }} - Floor {{ floor.floor_no }}</option>
                         {% endfor %}
                     </select>
                     <input type="text" name="full_name" placeholder="Full Name" required>
@@ -237,7 +138,7 @@
             </div>
         </div>
 
-        <!-- Column 3: Readings -->
+        <!-- Column 3: Readings & OCR -->
         <div>
             <div class="card">
                 <h2>Manual Reading</h2>
@@ -245,8 +146,7 @@
                     <select name="meter_id" required>
                         <option value="">Select Meter...</option>
                         {% for m in meter_options %}
-                        <option value="{{ m.id }}">{{ m.meter_number }} ({{
-                            m.tenant_name.as_deref().unwrap_or("Unassigned") }})</option>
+                        <option value="{{ m.id }}">{{ m.meter_number }} ({{ m.tenant_name.as_deref().unwrap_or("Unassigned") }})</option>
                         {% endfor %}
                     </select>
                     <input type="number" step="0.01" name="previous_units" placeholder="Previous Units" required>
@@ -264,16 +164,13 @@
                         <option value="{{ m.id }}">{{ m.meter_number }}</option>
                         {% endfor %}
                     </select>
-                    <input type="file" id="meterImage" accept="image/*" capture="environment" required
-                        style="padding: 0.4rem;">
+                    <input type="file" id="meterImage" accept="image/*" capture="environment" required style="padding: 0.4rem;">
                     <button type="button" onclick="scanImage()" class="btn-accent">Scan Image</button>
                 </form>
-
-                <div id="scanResult"
-                    style="display:none; margin-top: 1rem; padding: 1rem; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px;">
+                
+                <div id="scanResult" style="display:none; margin-top: 1rem; padding: 1rem; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px;">
                     <p style="margin-top: 0; font-size: 0.9rem;">Detected: <strong id="detectedNum"></strong></p>
-                    <img id="scannedImg"
-                        style="max-width: 100%; height: auto; margin-bottom: 1rem; border-radius: 4px;">
+                    <img id="scannedImg" style="max-width: 100%; height: auto; margin-bottom: 1rem; border-radius: 4px;">
                     <form method="post" action="/admin/ocr/confirm">
                         <input type="hidden" name="meter_id" id="confirmMeterId">
                         <input type="hidden" name="image_path" id="confirmImagePath">
@@ -283,25 +180,11 @@
                     </form>
                 </div>
             </div>
-            <div class="card" style="margin-top: 1.5rem;">
-                <h2>System Settings</h2>
-                <form method="post" action="/admin/settings">
-                    <label style="font-size: 0.9rem; font-weight: bold; color: var(--text-dark);">Water Rate per Unit (USD)</label>
-                    <input type="number" step="0.01" id="water_rate_usd" name="water_rate" value="{{ water_rate }}" required>
-                    
-                    <label style="font-size: 0.9rem; font-weight: bold; color: var(--text-dark);">Exchange Rate (USD to KES)</label>
-                    <input type="number" step="0.01" id="exchange_rate" name="exchange_rate" value="{{ exchange_rate }}" required>
-                    
-                    <label style="font-size: 0.9rem; font-weight: bold; color: var(--text-dark);">Water Rate per Unit (KES)</label>
-                    <input type="number" step="0.01" id="water_rate_kes" required>
-                    
-                    <button type="submit" style="background: var(--blue-violet);">Update Rates</button>
-                </form>
-            </div>        
+        </div>
+    </div>
 
     <!-- MASTER TABLE -->
-    <div class="card table-container">
-        <h2>Master Property & Utilities Overview</h2>
+    <div class="table-container">
         <table>
             <thead>
                 <tr>
@@ -319,53 +202,46 @@
             <tbody>
                 {% for row in master_table %}
                 <tr>
-                    <td><strong>{{ row.house_number }}</strong><br><small style="color:#64748b">{{
-                            row.address.as_deref().unwrap_or("-") }}</small></td>
+                    <td><strong>{{ row.house_number }}</strong><br><small style="color:#64748b">{{ row.address.as_deref().unwrap_or("-") }}</small></td>
                     <td>{% if let Some(f) = row.floor_no %}{{ f }}{% else %}-{% endif %}</td>
                     <td>
                         {% if let Some(t) = row.tenant_name %}
-                        <strong>{{ t }}</strong><br><small>{{ row.phone.as_deref().unwrap_or("-") }}</small>
+                            <strong>{{ t }}</strong><br><small>{{ row.phone.as_deref().unwrap_or("-") }}</small>
                         {% else %}
-                        <span style="color: #94a3b8; font-style: italic;">Vacant</span>
+                            <span style="color: #94a3b8; font-style: italic;">Vacant</span>
                         {% endif %}
                     </td>
                     <td>{{ row.meter_number.as_deref().unwrap_or("-") }}</td>
                     <td>{% if let Some(u) = row.previous_units %}{{ u }}{% else %}-{% endif %}</td>
                     <td>{% if let Some(u) = row.current_units %}{{ u }}{% else %}-{% endif %}</td>
-                    <td><strong style="color: var(--primary-blue);">{% if let Some(u) = row.units_used %}{{ u }}{% else
-                            %}-{% endif %}</strong></td>
+                    <td><strong style="color: var(--primary-blue);">{% if let Some(u) = row.units_used %}{{ u }}{% else %}-{% endif %}</strong></td>
                     <td>
                         {% if let Some(kes) = row.total_cost_kes %}
-                        <strong style="color: #16a34a;">KSh {{ kes }}</strong><br>
-                        <small style="color: #64748b;">(${{ row.total_cost.unwrap() }})</small>
+                            <strong style="color: #16a34a;">KSh {{ kes }}</strong><br>
+                            <small style="color: #64748b;">(${{ row.total_cost.unwrap() }})</small>
                         {% else %}
-                        -
+                            -
                         {% endif %}
                     </td>
                     <td>
                         {% if let Some(tenant_id) = row.tenant_id %}
-                        <div style="display: flex; gap: 0.5rem;">
-                            {% if row.user_id.is_none() %}
-                            <form method="post" action="/admin/tenants/{{ tenant_id }}/create-account">
-                                <button type="submit" class="btn-accent"
-                                    style="padding: 0.25rem 0.5rem; width: auto; font-size: 0.8rem;">Login</button>
-                            </form>
-                            {% else %}
-                            <span
-                                style="font-size: 0.8rem; color: green; font-weight: bold; padding-top: 0.25rem;">Active</span>
-                            {% endif %}
-                            <form method="post" action="/admin/tenants/{{ tenant_id }}/notify">
-                                <button type="submit"
-                                    style="background: #f59e0b; padding: 0.25rem 0.5rem; width: auto; font-size: 0.8rem; color: white;">Notify</button>
-                            </form>
-                            <form method="post" action="/admin/tenants/{{ tenant_id }}/delete"
-                                onsubmit="return confirm('Are you sure you want to remove this tenant?');">
-                                <button type="submit"
-                                    style="background: #dc2626; padding: 0.25rem 0.5rem; width: auto; font-size: 0.8rem;">Delete</button>
-                            </form>
-                        </div>
+                            <div style="display: flex; gap: 0.5rem;">
+                                {% if row.user_id.is_none() %}
+                                <form method="post" action="/admin/tenants/{{ tenant_id }}/create-account">
+                                    <button type="submit" class="btn-accent" style="padding: 0.25rem 0.5rem; width: auto; font-size: 0.8rem;">Login</button>
+                                </form>
+                                {% else %}
+                                <span style="font-size: 0.8rem; color: green; font-weight: bold; padding-top: 0.25rem;">Active</span>
+                                {% endif %}
+                                <form method="post" action="/admin/tenants/{{ tenant_id }}/notify">
+                                    <button type="submit" style="background: #f59e0b; padding: 0.25rem 0.5rem; width: auto; font-size: 0.8rem; color: white;">Notify</button>
+                                </form>
+                                <form method="post" action="/admin/tenants/{{ tenant_id }}/delete" onsubmit="return confirm('Are you sure you want to remove this tenant?');">
+                                    <button type="submit" style="background: #dc2626; padding: 0.25rem 0.5rem; width: auto; font-size: 0.8rem;">Delete</button>
+                                </form>
+                            </div>
                         {% else %}
-                        -
+                            -
                         {% endif %}
                     </td>
                 </tr>
@@ -375,6 +251,32 @@
     </div>
 
     <script>
+        // --- System Settings Logic ---
+        document.addEventListener('DOMContentLoaded', function() {
+            const usdInput = document.getElementById('water_rate_usd');
+            const exchangeInput = document.getElementById('exchange_rate');
+            const kesInput = document.getElementById('water_rate_kes');
+
+            function calculateKes() {
+                const usd = parseFloat(usdInput.value) || 0;
+                const exchange = parseFloat(exchangeInput.value) || 1;
+                kesInput.value = (usd * exchange).toFixed(2);
+            }
+
+            function calculateUsd() {
+                const kes = parseFloat(kesInput.value) || 0;
+                const exchange = parseFloat(exchangeInput.value) || 1;
+                usdInput.value = (kes / exchange).toFixed(2);
+            }
+
+            usdInput.addEventListener('input', calculateKes);
+            exchangeInput.addEventListener('input', calculateKes);
+            kesInput.addEventListener('input', calculateUsd);
+
+            calculateKes(); // Initial load
+        });
+
+        // --- OCR Scanner Logic ---
         async function scanImage() {
             const fileInput = document.getElementById('meterImage');
             const meterId = document.getElementById('ocrMeterId').value;
@@ -388,11 +290,11 @@
                     method: 'POST',
                     body: formData
                 });
-
+                
                 if (!response.ok) throw new Error(`Server status: ${response.status}`);
 
                 const data = await response.json();
-
+                
                 document.getElementById('scanResult').style.display = 'block';
                 document.getElementById('detectedNum').innerText = data.detected_number || "Not found";
                 document.getElementById('confirmUnits').value = data.detected_number || "";
@@ -405,35 +307,5 @@
             }
         }
     </script>
-    <script>
-        document.addEventListener('DOMContentLoaded', function() {
-            const usdInput = document.getElementById('water_rate_usd');
-            const exchangeInput = document.getElementById('exchange_rate');
-            const kesInput = document.getElementById('water_rate_kes');
-
-            // Calculate KES from USD
-            function calculateKes() {
-                const usd = parseFloat(usdInput.value) || 0;
-                const exchange = parseFloat(exchangeInput.value) || 1;
-                kesInput.value = (usd * exchange).toFixed(2);
-            }
-
-            // Calculate USD from KES
-            function calculateUsd() {
-                const kes = parseFloat(kesInput.value) || 0;
-                const exchange = parseFloat(exchangeInput.value) || 1;
-                usdInput.value = (kes / exchange).toFixed(2);
-            }
-
-            // Listen for changes on all three inputs
-            usdInput.addEventListener('input', calculateKes);
-            exchangeInput.addEventListener('input', calculateKes);
-            kesInput.addEventListener('input', calculateUsd);
-
-            // Run once on page load to populate the KES field initially
-            calculateKes();
-        });
-    </script>
 </body>
-
 </html>
