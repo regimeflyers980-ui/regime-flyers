@@ -22,6 +22,7 @@ pub struct DashboardTemplate {
     pub meter_options: Vec<MeterOption>,
     pub master_table: Vec<FullPropertyView>,
     pub water_rate: String,
+    pub exchange_rate: String, // NEW
 }
 
 pub async fn dashboard(
@@ -48,7 +49,7 @@ pub async fn dashboard(
          ORDER BY m.meter_number"
     ).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    // Added total_cost calculation in SQL
+    // UPDATED: Added total_cost_kes calculation
     let master_table: Vec<FullPropertyView> = sqlx::query_as(
         "SELECT 
             t.id as tenant_id,
@@ -63,7 +64,8 @@ pub async fn dashboard(
             r.previous_units::float8 as previous_units,
             r.current_units::float8 as current_units,
             r.units_used::float8 as units_used,
-            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_cost
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_cost,
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8 as total_cost_kes
          FROM houses h
          LEFT JOIN floors f ON h.id = f.house_id
          LEFT JOIN tenants t ON f.id = t.floor_id
@@ -78,12 +80,13 @@ pub async fn dashboard(
     ).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let water_rate: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'water_rate'")
-        .fetch_one(&pool)
-        .await
-        .unwrap_or_else(|_| "1.50".to_string());
+        .fetch_one(&pool).await.unwrap_or_else(|_| "1.50".to_string());
+        
+    let exchange_rate: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'exchange_rate_kes'")
+        .fetch_one(&pool).await.unwrap_or_else(|_| "130.00".to_string());
 
     let tpl = DashboardTemplate { 
-        houses, floor_options, tenants, meter_options, master_table, water_rate 
+        houses, floor_options, tenants, meter_options, master_table, water_rate, exchange_rate 
     };
     Ok(Html(tpl.render().unwrap()))
 }
@@ -92,9 +95,13 @@ pub async fn update_settings(
     user: AuthUser, State(pool): State<PgPool>, Form(form): Form<SettingsForm>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
+    
     sqlx::query("UPDATE settings SET value = $1 WHERE key = 'water_rate'")
-        .bind(&form.water_rate)
-        .execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(&form.water_rate).execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        
+    sqlx::query("UPDATE settings SET value = $1 WHERE key = 'exchange_rate_kes'")
+        .bind(&form.exchange_rate).execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        
     Ok(Redirect::to("/admin"))
 }
 
@@ -138,9 +145,7 @@ pub async fn add_reading(
     user: AuthUser, State(pool): State<PgPool>, Form(form): Form<ReadingForm>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
-    sqlx::query(
-        "INSERT INTO meter_readings (meter_id, previous_units, current_units, source, created_by) VALUES ($1, $2, $3, 'MANUAL', $4)"
-    )
+    sqlx::query("INSERT INTO meter_readings (meter_id, previous_units, current_units, source, created_by) VALUES ($1, $2, $3, 'MANUAL', $4)")
     .bind(form.meter_id).bind(form.previous_units).bind(form.current_units).bind(user.id)
     .execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Redirect::to("/admin"))
@@ -150,10 +155,7 @@ pub async fn confirm_ocr_reading(
     user: AuthUser, State(pool): State<PgPool>, Form(form): Form<ConfirmOcrForm>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
-    sqlx::query(
-        "INSERT INTO meter_readings (meter_id, previous_units, current_units, source, image_path, created_by) 
-         VALUES ($1, $2, $3, 'OCR_SCAN', $4, $5)"
-    )
+    sqlx::query("INSERT INTO meter_readings (meter_id, previous_units, current_units, source, image_path, created_by) VALUES ($1, $2, $3, 'OCR_SCAN', $4, $5)")
     .bind(form.meter_id).bind(form.previous_units).bind(form.current_units).bind(&form.image_path).bind(user.id)
     .execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Redirect::to("/admin"))
@@ -178,22 +180,21 @@ pub async fn create_tenant_account(
     let email = format!("{}@tenant.regime", tenant.0.to_lowercase().replace(" ", ""));
     let password_hash = hash_password("Tenant123!");
 
-    let user_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO users (email, password_hash, role, full_name) VALUES ($1, $2, 'TENANT', $3) RETURNING id"
-    ).bind(&email).bind(&password_hash).bind(&tenant.0).fetch_one(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_id: Uuid = sqlx::query_scalar("INSERT INTO users (email, password_hash, role, full_name) VALUES ($1, $2, 'TENANT', $3) RETURNING id")
+    .bind(&email).bind(&password_hash).bind(&tenant.0).fetch_one(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     sqlx::query("UPDATE tenants SET user_id = $1 WHERE id = $2")
         .bind(user_id).bind(tenant_id).execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Redirect::to("/admin"))
 }
 
-// Includes total_cost in the notification
 pub async fn notify_tenant(
     user: AuthUser, State(pool): State<PgPool>, Path(tenant_id): Path<Uuid>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
 
-    let data: Option<(String, Option<String>, Option<String>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = sqlx::query_as(
+    // UPDATED to include KES
+    let data: Option<(String, Option<String>, Option<String>, Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = sqlx::query_as(
         "SELECT 
             t.full_name, 
             t.phone, 
@@ -201,7 +202,8 @@ pub async fn notify_tenant(
             r.previous_units::float8, 
             r.current_units::float8, 
             r.units_used::float8,
-            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8,
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8
          FROM tenants t
          LEFT JOIN water_meters m ON t.id = m.tenant_id
          LEFT JOIN LATERAL (
@@ -214,15 +216,15 @@ pub async fn notify_tenant(
     )
     .bind(tenant_id).fetch_optional(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    if let Some((name, phone, meter, prev, curr, used, cost)) = data {
-        if let (Some(m), Some(p), Some(c), Some(u), Some(cost_val)) = (meter, prev, curr, used, cost) {
+    if let Some((name, phone, meter, prev, curr, used, usd, kes)) = data {
+        if let (Some(m), Some(p), Some(c), Some(u), Some(usd_val), Some(kes_val)) = (meter, prev, curr, used, usd, kes) {
             tracing::info!("==================================================");
             tracing::info!("📧 SENDING NOTIFICATION TO CLIENT");
             tracing::info!("To: {} (Phone: {})", name, phone.unwrap_or("N/A".into()));
             tracing::info!("Meter: {}", m);
             tracing::info!("Previous: {} | Current: {} | Units Used: {}", p, c, u);
-            tracing::info!("Total Amount Due: ${:.2}", cost_val);
-            tracing::info!("Message: Hello {}, your water bill is ${:.2} for {} units.", name, cost_val, u);
+            tracing::info!("Total Amount Due: ${:.2} (KSh {:.2})", usd_val, kes_val);
+            tracing::info!("Message: Hello {}, your water bill is KSh {:.2} for {} units.", name, kes_val, u);
             tracing::info!("==================================================");
         } else {
             tracing::warn!("Cannot notify {}: No meter or reading data available.", name);

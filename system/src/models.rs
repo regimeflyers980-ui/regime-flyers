@@ -97,6 +97,7 @@ pub struct FullPropertyView {
     pub current_units: Option<f64>,
     pub units_used: Option<f64>,
     pub total_cost: Option<f64>,
+    pub total_cost_kes: Option<f64>, // NEW
 }
 
 #[derive(FromRow, Serialize)]
@@ -107,6 +108,7 @@ pub struct PortalReading {
     pub current_units: f64,
     pub units_used: f64,
     pub total_cost: f64,
+    pub total_cost_kes: f64, // NEW
 }
 
 #[derive(Serialize, Deserialize)]
@@ -125,7 +127,6 @@ pub struct ConfirmOcrForm {
     pub previous_units: f64,
 }
 
-// --- NEW SETTINGS STRUCTS ---
 #[allow(dead_code)]
 #[derive(FromRow, Serialize)]
 pub struct Setting {
@@ -136,4 +137,5 @@ pub struct Setting {
 #[derive(Deserialize)]
 pub struct SettingsForm {
     pub water_rate: String,
+    pub exchange_rate: String, // NEW
 }

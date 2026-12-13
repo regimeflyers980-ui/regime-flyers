@@ -22,6 +22,7 @@ pub async fn dashboard(
     let tenant_name: String = sqlx::query_scalar("SELECT full_name FROM tenants WHERE user_id = $1")
         .bind(user.id).fetch_one(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    // UPDATED to include KES
     let readings: Vec<PortalReading> = sqlx::query_as(
         "SELECT 
             m.meter_number, 
@@ -29,7 +30,8 @@ pub async fn dashboard(
             r.previous_units::float8, 
             r.current_units::float8, 
             r.units_used::float8,
-            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_cost
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_cost,
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8 as total_cost_kes
          FROM meter_readings r
          JOIN water_meters m ON r.meter_id = m.id
          JOIN tenants t ON m.tenant_id = t.id

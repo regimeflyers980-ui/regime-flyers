@@ -286,14 +286,18 @@
             <div class="card" style="margin-top: 1.5rem;">
                 <h2>System Settings</h2>
                 <form method="post" action="/admin/settings">
-                    <label style="font-size: 0.9rem; font-weight: bold; color: var(--text-dark);">Water Rate per Unit
-                        ($)</label>
-                    <input type="number" step="0.01" name="water_rate" value="{{ water_rate }}" required>
-                    <button type="submit" style="background: var(--blue-violet);">Update Rate</button>
+                    <label style="font-size: 0.9rem; font-weight: bold; color: var(--text-dark);">Water Rate per Unit (USD)</label>
+                    <input type="number" step="0.01" id="water_rate_usd" name="water_rate" value="{{ water_rate }}" required>
+                    
+                    <label style="font-size: 0.9rem; font-weight: bold; color: var(--text-dark);">Exchange Rate (USD to KES)</label>
+                    <input type="number" step="0.01" id="exchange_rate" name="exchange_rate" value="{{ exchange_rate }}" required>
+                    
+                    <label style="font-size: 0.9rem; font-weight: bold; color: var(--text-dark);">Water Rate per Unit (KES)</label>
+                    <input type="number" step="0.01" id="water_rate_kes" required>
+                    
+                    <button type="submit" style="background: var(--blue-violet);">Update Rates</button>
                 </form>
-            </div>
-        </div>
-    </div>
+            </div>        
 
     <!-- MASTER TABLE -->
     <div class="card table-container">
@@ -330,8 +334,14 @@
                     <td>{% if let Some(u) = row.current_units %}{{ u }}{% else %}-{% endif %}</td>
                     <td><strong style="color: var(--primary-blue);">{% if let Some(u) = row.units_used %}{{ u }}{% else
                             %}-{% endif %}</strong></td>
-                    <td><strong style="color: #16a34a;">{% if let Some(c) = row.total_cost %}${{ c }}{% else %}-{% endif
-                            %}</strong></td>
+                    <td>
+                        {% if let Some(kes) = row.total_cost_kes %}
+                        <strong style="color: #16a34a;">KSh {{ kes }}</strong><br>
+                        <small style="color: #64748b;">(${{ row.total_cost.unwrap() }})</small>
+                        {% else %}
+                        -
+                        {% endif %}
+                    </td>
                     <td>
                         {% if let Some(tenant_id) = row.tenant_id %}
                         <div style="display: flex; gap: 0.5rem;">
@@ -394,6 +404,35 @@
                 console.error(e);
             }
         }
+    </script>
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const usdInput = document.getElementById('water_rate_usd');
+            const exchangeInput = document.getElementById('exchange_rate');
+            const kesInput = document.getElementById('water_rate_kes');
+
+            // Calculate KES from USD
+            function calculateKes() {
+                const usd = parseFloat(usdInput.value) || 0;
+                const exchange = parseFloat(exchangeInput.value) || 1;
+                kesInput.value = (usd * exchange).toFixed(2);
+            }
+
+            // Calculate USD from KES
+            function calculateUsd() {
+                const kes = parseFloat(kesInput.value) || 0;
+                const exchange = parseFloat(exchangeInput.value) || 1;
+                usdInput.value = (kes / exchange).toFixed(2);
+            }
+
+            // Listen for changes on all three inputs
+            usdInput.addEventListener('input', calculateKes);
+            exchangeInput.addEventListener('input', calculateKes);
+            kesInput.addEventListener('input', calculateUsd);
+
+            // Run once on page load to populate the KES field initially
+            calculateKes();
+        });
     </script>
 </body>
 
