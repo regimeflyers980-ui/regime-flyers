@@ -10,6 +10,10 @@ use axum::{
     response::{Html, Redirect},
     Form,
 };
+use lettre::{
+    message::header::ContentType, transport::smtp::authentication::Credentials,
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -22,7 +26,7 @@ pub struct DashboardTemplate {
     pub meter_options: Vec<MeterOption>,
     pub master_table: Vec<FullPropertyView>,
     pub water_rate: String,
-    pub exchange_rate: String, // NEW
+    pub exchange_rate: String,
 }
 
 pub async fn dashboard(
@@ -49,7 +53,6 @@ pub async fn dashboard(
          ORDER BY m.meter_number"
     ).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    // UPDATED: Added total_cost_kes calculation
     let master_table: Vec<FullPropertyView> = sqlx::query_as(
         "SELECT 
             t.id as tenant_id,
@@ -95,13 +98,10 @@ pub async fn update_settings(
     user: AuthUser, State(pool): State<PgPool>, Form(form): Form<SettingsForm>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
-    
     sqlx::query("UPDATE settings SET value = $1 WHERE key = 'water_rate'")
         .bind(&form.water_rate).execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        
     sqlx::query("UPDATE settings SET value = $1 WHERE key = 'exchange_rate_kes'")
         .bind(&form.exchange_rate).execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        
     Ok(Redirect::to("/admin"))
 }
 
@@ -188,16 +188,18 @@ pub async fn create_tenant_account(
     Ok(Redirect::to("/admin"))
 }
 
+// --- UPDATED: SEND REAL EMAIL ---
 pub async fn notify_tenant(
     user: AuthUser, State(pool): State<PgPool>, Path(tenant_id): Path<Uuid>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
 
-    // UPDATED to include KES
-    let data: Option<(String, Option<String>, Option<String>, Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = sqlx::query_as(
+    // Fetch tenant data, readings, and email (if they have an account)
+    let data: Option<(String, Option<String>, Option<String>, Option<String>, Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = sqlx::query_as(
         "SELECT 
             t.full_name, 
             t.phone, 
+            u.email, -- Fetch the email from users table
             m.meter_number,
             r.previous_units::float8, 
             r.current_units::float8, 
@@ -205,6 +207,7 @@ pub async fn notify_tenant(
             (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8,
             (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8
          FROM tenants t
+         LEFT JOIN users u ON t.user_id = u.id
          LEFT JOIN water_meters m ON t.id = m.tenant_id
          LEFT JOIN LATERAL (
              SELECT previous_units, current_units, units_used
@@ -216,18 +219,57 @@ pub async fn notify_tenant(
     )
     .bind(tenant_id).fetch_optional(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    if let Some((name, phone, meter, prev, curr, used, usd, kes)) = data {
-        if let (Some(m), Some(p), Some(c), Some(u), Some(usd_val), Some(kes_val)) = (meter, prev, curr, used, usd, kes) {
-            tracing::info!("==================================================");
-            tracing::info!("📧 SENDING NOTIFICATION TO CLIENT");
-            tracing::info!("To: {} (Phone: {})", name, phone.unwrap_or("N/A".into()));
-            tracing::info!("Meter: {}", m);
-            tracing::info!("Previous: {} | Current: {} | Units Used: {}", p, c, u);
-            tracing::info!("Total Amount Due: ${:.2} (KSh {:.2})", usd_val, kes_val);
-            tracing::info!("Message: Hello {}, your water bill is KSh {:.2} for {} units.", name, kes_val, u);
-            tracing::info!("==================================================");
+    if let Some((name, _phone, email_opt, meter, prev, curr, used, usd, kes)) = data {
+        if let (Some(email_to), Some(m), Some(p), Some(c), Some(u), Some(usd_val), Some(kes_val)) = (email_opt, meter, prev, curr, used, usd, kes) {
+            
+            // 1. Create the Email Body
+            let email_body = format!(
+                "<h2>Regime Flyers - Water Bill</h2>
+                 <p>Hello <strong>{}</strong>,</p>
+                 <p>Here is your latest water consumption summary for meter <strong>{}</strong>.</p>
+                 <ul>
+                    <li>Previous Reading: {}</li>
+                    <li>Current Reading: {}</li>
+                    <li><strong>Units Used: {}</strong></li>
+                 </ul>
+                 <h3>Total Amount Due: KSh {:.2} (${:.2})</h3>
+                 <p>Thank you for your continued tenancy.</p>",
+                name, m, p, c, u, kes_val, usd_val
+            );
+
+            // 2. Setup SMTP Client
+            let smtp_user = std::env::var("SMTP_USER").unwrap_or_default();
+            let smtp_pass = std::env::var("SMTP_PASS").unwrap_or_default();
+            let smtp_host = std::env::var("SMTP_HOST").unwrap_or_else(|_| "smtp.gmail.com".into());
+            let smtp_port: u16 = std::env::var("SMTP_PORT").unwrap_or_else(|_| "465".into()).parse().unwrap_or(465);
+            
+            let creds = Credentials::new(smtp_user.clone(), smtp_pass);
+
+            // For port 587 (Brevo recommended), use starttls_relay
+            let mailer = AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&smtp_host)
+            .unwrap()
+            .port(smtp_port)
+            .credentials(creds)
+            .build();
+
+            // 3. Build the Email Message
+            let from_email = std::env::var("SMTP_USER").unwrap_or_else(|_| "billing@regimeflyers.com".into());
+            let email = Message::builder()
+                .from(format!("Regime Flyers <{}>", from_email).parse().unwrap())
+                .to(email_to.parse().unwrap())
+                .subject("Your Water Bill from Regime Flyers")
+                .header(ContentType::TEXT_HTML)
+                .body(email_body)
+                .unwrap();
+
+            // 4. Send the Email
+            match mailer.send(email).await {
+                Ok(_) => tracing::info!("📧 Email successfully sent to {} (KSh {:.2})", name, kes_val),
+                Err(e) => tracing::error!("Failed to send email to {}: {:?}", name, e),
+            }
+
         } else {
-            tracing::warn!("Cannot notify {}: No meter or reading data available.", name);
+            tracing::warn!("Cannot notify {}: No email account or reading data available.", name);
         }
     }
     Ok(Redirect::to("/admin"))
