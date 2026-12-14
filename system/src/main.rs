@@ -40,16 +40,16 @@ async fn main() -> anyhow::Result<()> {
         .route("/admin/tenants", post(handlers::admin::add_tenant))
         .route("/admin/meters", post(handlers::admin::add_meter))
         .route("/admin/readings", post(handlers::admin::add_reading))
+        .route("/admin/ocr", post(handlers::ocr::scan_meter))
+        .route("/admin/ocr/confirm", post(handlers::admin::confirm_ocr_reading))
+        .route("/admin/settings", post(handlers::admin::update_settings))
         .route("/admin/tenants/:id/delete", post(handlers::admin::delete_tenant))
         .route("/admin/tenants/:id/create-account", post(handlers::admin::create_tenant_account))
-        // Client Portal
-        .route("/portal", get(handlers::portal::dashboard))
-  // Add these inside Router::new():
-        .route("/admin/ocr", post(handlers::ocr::scan_meter))
         .route("/admin/tenants/:id/notify", post(handlers::admin::notify_tenant))
-        .route("/admin/settings", post(handlers::admin::update_settings))
-        .route("/admin/ocr/confirm", post(handlers::admin::confirm_ocr_reading))
-        // Add this to serve the uploaded images and any CSS:
+        .route("/admin/readings/:id/toggle-billed", post(handlers::admin::toggle_billed))
+        // Client Portal & Invoice
+        .route("/portal", get(handlers::portal::dashboard))
+        .route("/invoice/:id", get(handlers::portal::view_invoice))
         .nest_service("/static", tower_http::services::ServeDir::new("static"))
         .layer(session_layer)
         .layer(TraceLayer::new_for_http())

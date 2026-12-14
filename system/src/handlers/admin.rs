@@ -39,7 +39,6 @@ pub async fn dashboard(
 ) -> Result<Html<String>, AppError> {
     require_admin(&user)?;
 
-    // Pop flash message from session (one-time display)
     let flash_message: Option<String> = session.remove("flash_message").await.unwrap_or_default();
     let flash_type: Option<String> = session.remove("flash_type").await.unwrap_or_default();
 
@@ -54,13 +53,25 @@ pub async fn dashboard(
         "SELECT id, floor_id, full_name, phone FROM tenants ORDER BY full_name"
     ).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    // UPDATED: Fetches last_units so the UI can auto-fill Previous Units
     let meter_options: Vec<MeterOption> = sqlx::query_as(
-        "SELECT m.id, m.meter_number, t.full_name as tenant_name
+        "SELECT 
+            m.id, 
+            m.meter_number, 
+            t.full_name as tenant_name,
+            r.current_units::float8 as last_units
          FROM water_meters m
          LEFT JOIN tenants t ON m.tenant_id = t.id
+         LEFT JOIN LATERAL (
+             SELECT current_units
+             FROM meter_readings
+             WHERE meter_id = m.id
+             ORDER BY reading_date DESC LIMIT 1
+         ) r ON true
          ORDER BY m.meter_number"
     ).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    // UPDATED: Includes reading_id and is_billed
     let master_table: Vec<FullPropertyView> = sqlx::query_as(
         "SELECT 
             t.id as tenant_id,
@@ -72,17 +83,19 @@ pub async fn dashboard(
             t.full_name as tenant_name, 
             t.phone, 
             m.meter_number,
+            r.id as reading_id,
             r.previous_units::float8 as previous_units,
             r.current_units::float8 as current_units,
             r.units_used::float8 as units_used,
             (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_cost,
-            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8 as total_cost_kes
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8 as total_cost_kes,
+            r.is_billed
          FROM houses h
          LEFT JOIN floors f ON h.id = f.house_id
          LEFT JOIN tenants t ON f.id = t.floor_id
          LEFT JOIN water_meters m ON t.id = m.tenant_id
          LEFT JOIN LATERAL (
-             SELECT previous_units, current_units, units_used
+             SELECT id, previous_units, current_units, units_used, is_billed
              FROM meter_readings
              WHERE meter_id = m.id
              ORDER BY reading_date DESC LIMIT 1
@@ -97,15 +110,8 @@ pub async fn dashboard(
         .fetch_one(&pool).await.unwrap_or_else(|_| "130.00".to_string());
 
     let tpl = DashboardTemplate { 
-        houses,
-        floor_options,
-        tenants,
-        meter_options,
-        master_table,
-        water_rate,
-        exchange_rate,
-        flash_message,
-        flash_type,
+        houses, floor_options, tenants, meter_options, master_table, water_rate, exchange_rate,
+        flash_message, flash_type,
     };
     Ok(Html(tpl.render().unwrap()))
 }
@@ -174,6 +180,41 @@ pub async fn confirm_ocr_reading(
     sqlx::query("INSERT INTO meter_readings (meter_id, previous_units, current_units, source, image_path, created_by) VALUES ($1, $2, $3, 'OCR_SCAN', $4, $5)")
     .bind(form.meter_id).bind(form.previous_units).bind(form.current_units).bind(&form.image_path).bind(user.id)
     .execute(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Redirect::to("/admin"))
+}
+
+// NEW: Toggle billed/paid status for a reading
+pub async fn toggle_billed(
+    user: AuthUser,
+    session: Session,
+    State(pool): State<PgPool>,
+    Path(reading_id): Path<i32>,
+) -> Result<Redirect, AppError> {
+    require_admin(&user)?;
+
+    let new_status: Option<bool> = sqlx::query_scalar(
+        "UPDATE meter_readings SET is_billed = NOT is_billed WHERE id = $1 RETURNING is_billed"
+    )
+    .bind(reading_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    match new_status {
+        Some(true) => {
+            let _ = session.insert("flash_message", "✅ Reading marked as Billed/Paid.".to_string()).await;
+            let _ = session.insert("flash_type", "success".to_string()).await;
+        }
+        Some(false) => {
+            let _ = session.insert("flash_message", "ℹ️ Reading marked as Unbilled/Pending.".to_string()).await;
+            let _ = session.insert("flash_type", "info".to_string()).await;
+        }
+        None => {
+            let _ = session.insert("flash_message", "⚠️ Reading not found.".to_string()).await;
+            let _ = session.insert("flash_type", "error".to_string()).await;
+        }
+    }
+
     Ok(Redirect::to("/admin"))
 }
 
@@ -278,6 +319,17 @@ pub async fn notify_tenant(
 
             match mailer.send(email).await {
                 Ok(_) => {
+                    // Auto-mark latest reading as billed
+                    let _ = sqlx::query(
+                        "UPDATE meter_readings SET is_billed = TRUE 
+                         WHERE id = (
+                             SELECT r.id FROM meter_readings r
+                             JOIN water_meters m ON r.meter_id = m.id
+                             WHERE m.tenant_id = $1
+                             ORDER BY r.reading_date DESC LIMIT 1
+                         )"
+                    ).bind(tenant_id).execute(&pool).await;
+
                     let msg = format!("📧 Email successfully sent to {} (KSh {:.2})", name, kes_val);
                     tracing::info!("{}", msg);
                     let _ = session.insert("flash_message", msg).await;

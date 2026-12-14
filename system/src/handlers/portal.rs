@@ -1,7 +1,11 @@
 use crate::auth::{AppError, AuthUser};
-use crate::models::PortalReading;
+use crate::models::{InvoiceView, PortalReading};
 use askama::Template;
-use axum::{extract::State, http::StatusCode, response::{Html, Redirect}};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    response::{Html, Redirect},
+};
 use sqlx::PgPool;
 
 #[derive(Template)]
@@ -22,16 +26,17 @@ pub async fn dashboard(
     let tenant_name: String = sqlx::query_scalar("SELECT full_name FROM tenants WHERE user_id = $1")
         .bind(user.id).fetch_one(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    // UPDATED to include KES
     let readings: Vec<PortalReading> = sqlx::query_as(
         "SELECT 
+            r.id as reading_id,
             m.meter_number, 
             r.reading_date, 
             r.previous_units::float8, 
             r.current_units::float8, 
             r.units_used::float8,
             (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_cost,
-            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8 as total_cost_kes
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8 as total_cost_kes,
+            r.is_billed
          FROM meter_readings r
          JOIN water_meters m ON r.meter_id = m.id
          JOIN tenants t ON m.tenant_id = t.id
@@ -41,5 +46,61 @@ pub async fn dashboard(
     .bind(user.id).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let tpl = PortalTemplate { tenant_name, readings };
+    Ok(Html(tpl.render().unwrap()))
+}
+
+#[derive(Template)]
+#[template(path = "invoice.html")]
+pub struct InvoiceTemplate {
+    pub invoice: InvoiceView,
+}
+
+// UPDATED: Query directly into Option<InvoiceView>
+pub async fn view_invoice(
+    user: AuthUser,
+    State(pool): State<PgPool>,
+    Path(reading_id): Path<i32>,
+) -> Result<Html<String>, AppError> {
+    let invoice: Option<InvoiceView> = sqlx::query_as(
+        "SELECT 
+            r.id as reading_id,
+            t.full_name as tenant_name,
+            t.phone,
+            u.email,
+            h.house_number,
+            h.address,
+            f.floor_no,
+            m.meter_number,
+            r.reading_date,
+            r.previous_units::float8 as previous_units,
+            r.current_units::float8 as current_units,
+            r.units_used::float8 as units_used,
+            (SELECT value::float8 FROM settings WHERE key = 'water_rate') as water_rate_usd,
+            (SELECT value::float8 FROM settings WHERE key = 'exchange_rate_kes') as exchange_rate_kes,
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_usd,
+            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8 as total_kes,
+            r.is_billed,
+            t.user_id as owner_user_id
+         FROM meter_readings r
+         JOIN water_meters m ON r.meter_id = m.id
+         JOIN tenants t ON m.tenant_id = t.id
+         JOIN floors f ON t.floor_id = f.id
+         JOIN houses h ON f.house_id = h.id
+         LEFT JOIN users u ON t.user_id = u.id
+         WHERE r.id = $1"
+    )
+    .bind(reading_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let invoice = invoice.ok_or(StatusCode::NOT_FOUND)?;
+
+    // Authorization: Admin or the tenant who owns this reading
+    if user.role != "ADMIN" && invoice.owner_user_id != Some(user.id) {
+        return Err(StatusCode::FORBIDDEN.into());
+    }
+
+    let tpl = InvoiceTemplate { invoice };
     Ok(Html(tpl.render().unwrap()))
 }
