@@ -14,6 +14,58 @@
         
         .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }
         
+        /* Flash Toast Banner */
+        .flash-banner {
+            position: fixed;
+            top: 1.5rem;
+            right: 1.5rem;
+            z-index: 9999;
+            max-width: 520px;
+            padding: 1rem 1.25rem;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            font-weight: 600;
+            font-size: 0.95rem;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.18);
+            animation: slideIn 0.3s ease-out;
+        }
+        @keyframes slideIn {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        .flash-banner.success {
+            background: #dcfce7;
+            color: #166534;
+            border-left: 5px solid #16a34a;
+        }
+        .flash-banner.error {
+            background: #fee2e2;
+            color: #991b1b;
+            border-left: 5px solid #dc2626;
+        }
+        .flash-banner.info {
+            background: #e0f2fe;
+            color: #075985;
+            border-left: 5px solid #0284c7;
+        }
+        .flash-close {
+            background: transparent !important;
+            color: inherit !important;
+            border: none;
+            width: auto !important;
+            font-size: 1.1rem !important;
+            cursor: pointer;
+            padding: 0 0.5rem !important;
+            margin: 0 !important;
+        }
+        .flash-close:hover {
+            background: transparent !important;
+            transform: none !important;
+            opacity: 0.7;
+        }
+
         /* The Grid */
         .grid-3-col { 
             display: grid; 
@@ -22,26 +74,23 @@
             margin-bottom: 2rem; 
         }
         
-        /* Flex Column to stretch cards evenly */
         .col { 
             display: flex; 
             flex-direction: column; 
             gap: 1.5rem; 
         }
         
-        /* Cards will grow to fill vertical space */
         .card { 
             background: var(--bg-white); 
             padding: 1.25rem; 
             border-radius: 12px; 
             box-shadow: 0 4px 6px rgba(4, 60, 188, 0.1); 
             border-top: 4px solid var(--primary-blue); 
-            flex-grow: 1; /* Stretches to fill the column height */
+            flex-grow: 1;
             display: flex;
             flex-direction: column;
         }
         
-        /* Push buttons to the bottom of the card */
         .card form { flex-grow: 1; display: flex; flex-direction: column; }
         .card form button { margin-top: auto; }
         
@@ -70,12 +119,18 @@
         tr:nth-child(even) { background-color: #f8fafc; }
         tr:hover { background-color: #eff6ff; }
 
-        /* Responsive */
         @media (max-width: 1024px) { .grid-3-col { grid-template-columns: 1fr 1fr; } }
         @media (max-width: 768px) { .grid-3-col { grid-template-columns: 1fr; } }
     </style>
 </head>
 <body>
+    {% if let Some(msg) = flash_message %}
+    <div class="flash-banner {% if let Some(t) = flash_type %}{{ t }}{% else %}info{% endif %}" id="flashBanner">
+        <span>{{ msg }}</span>
+        <button type="button" class="flash-close" onclick="document.getElementById('flashBanner').remove()">✕</button>
+    </div>
+    {% endif %}
+
     <div class="header">
         <h1>Regime Flyers Dashboard</h1>
         <form method="post" action="/logout"><button class="btn-logout">Logout</button></form>
@@ -270,7 +325,6 @@
     </div>
 
     <script>
-        // --- System Settings Logic ---
         document.addEventListener('DOMContentLoaded', function() {
             const usdInput = document.getElementById('water_rate_usd');
             const exchangeInput = document.getElementById('exchange_rate');
@@ -292,10 +346,9 @@
             exchangeInput.addEventListener('input', calculateKes);
             kesInput.addEventListener('input', calculateUsd);
 
-            calculateKes(); // Initial load
+            calculateKes();
         });
 
-        // --- OCR Scanner Logic ---
         async function scanImage() {
             const fileInput = document.getElementById('meterImage');
             const meterId = document.getElementById('ocrMeterId').value;

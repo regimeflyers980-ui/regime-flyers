@@ -15,6 +15,7 @@ use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
 };
 use sqlx::PgPool;
+use tower_sessions::Session;
 use uuid::Uuid;
 
 #[derive(Template)]
@@ -27,13 +28,20 @@ pub struct DashboardTemplate {
     pub master_table: Vec<FullPropertyView>,
     pub water_rate: String,
     pub exchange_rate: String,
+    pub flash_message: Option<String>,
+    pub flash_type: Option<String>,
 }
 
 pub async fn dashboard(
     user: AuthUser,
+    session: Session,
     State(pool): State<PgPool>,
 ) -> Result<Html<String>, AppError> {
     require_admin(&user)?;
+
+    // Pop flash message from session (one-time display)
+    let flash_message: Option<String> = session.remove("flash_message").await.unwrap_or_default();
+    let flash_type: Option<String> = session.remove("flash_type").await.unwrap_or_default();
 
     let houses: Vec<House> = sqlx::query_as("SELECT id, house_number, address FROM houses ORDER BY house_number")
         .fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -89,7 +97,15 @@ pub async fn dashboard(
         .fetch_one(&pool).await.unwrap_or_else(|_| "130.00".to_string());
 
     let tpl = DashboardTemplate { 
-        houses, floor_options, tenants, meter_options, master_table, water_rate, exchange_rate 
+        houses,
+        floor_options,
+        tenants,
+        meter_options,
+        master_table,
+        water_rate,
+        exchange_rate,
+        flash_message,
+        flash_type,
     };
     Ok(Html(tpl.render().unwrap()))
 }
@@ -188,18 +204,19 @@ pub async fn create_tenant_account(
     Ok(Redirect::to("/admin"))
 }
 
-// --- UPDATED: SEND REAL EMAIL ---
 pub async fn notify_tenant(
-    user: AuthUser, State(pool): State<PgPool>, Path(tenant_id): Path<Uuid>,
+    user: AuthUser,
+    session: Session,
+    State(pool): State<PgPool>,
+    Path(tenant_id): Path<Uuid>,
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
 
-    // Fetch tenant data, readings, and email (if they have an account)
     let data: Option<(String, Option<String>, Option<String>, Option<String>, Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = sqlx::query_as(
         "SELECT 
             t.full_name, 
             t.phone, 
-            u.email, -- Fetch the email from users table
+            u.email,
             m.meter_number,
             r.previous_units::float8, 
             r.current_units::float8, 
@@ -222,7 +239,6 @@ pub async fn notify_tenant(
     if let Some((name, _phone, email_opt, meter, prev, curr, used, usd, kes)) = data {
         if let (Some(email_to), Some(m), Some(p), Some(c), Some(u), Some(usd_val), Some(kes_val)) = (email_opt, meter, prev, curr, used, usd, kes) {
             
-            // 1. Create the Email Body
             let email_body = format!(
                 "<h2>Regime Flyers - Water Bill</h2>
                  <p>Hello <strong>{}</strong>,</p>
@@ -237,40 +253,53 @@ pub async fn notify_tenant(
                 name, m, p, c, u, kes_val, usd_val
             );
 
-            // 2. Setup SMTP Client
             let smtp_user = std::env::var("SMTP_USER").unwrap_or_default();
             let smtp_pass = std::env::var("SMTP_PASS").unwrap_or_default();
-            let smtp_host = std::env::var("SMTP_HOST").unwrap_or_else(|_| "smtp.gmail.com".into());
-            let smtp_port: u16 = std::env::var("SMTP_PORT").unwrap_or_else(|_| "465".into()).parse().unwrap_or(465);
+            let smtp_host = std::env::var("SMTP_HOST").unwrap_or_else(|_| "smtp-relay.brevo.com".into());
+            let smtp_port: u16 = std::env::var("SMTP_PORT").unwrap_or_else(|_| "587".into()).parse().unwrap_or(587);
+            let from_email = std::env::var("SMTP_FROM").unwrap_or_else(|_| "dulldragon4peace@gmail.com".into());
+            let from_name = std::env::var("SMTP_FROM_NAME").unwrap_or_else(|_| "Regime Flyers".into());
             
-            let creds = Credentials::new(smtp_user.clone(), smtp_pass);
+            let creds = Credentials::new(smtp_user, smtp_pass);
 
-            // For port 587 (Brevo recommended), use starttls_relay
             let mailer = AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&smtp_host)
-            .unwrap()
-            .port(smtp_port)
-            .credentials(creds)
-            .build();
+                .unwrap()
+                .port(smtp_port)
+                .credentials(creds)
+                .build();
 
-            // 3. Build the Email Message
-            let from_email = std::env::var("SMTP_USER").unwrap_or_else(|_| "billing@regimeflyers.com".into());
             let email = Message::builder()
-                .from(format!("Regime Flyers <{}>", from_email).parse().unwrap())
+                .from(format!("{} <{}>", from_name, from_email).parse().unwrap())
                 .to(email_to.parse().unwrap())
                 .subject("Your Water Bill from Regime Flyers")
                 .header(ContentType::TEXT_HTML)
                 .body(email_body)
                 .unwrap();
 
-            // 4. Send the Email
             match mailer.send(email).await {
-                Ok(_) => tracing::info!("📧 Email successfully sent to {} (KSh {:.2})", name, kes_val),
-                Err(e) => tracing::error!("Failed to send email to {}: {:?}", name, e),
+                Ok(_) => {
+                    let msg = format!("📧 Email successfully sent to {} (KSh {:.2})", name, kes_val);
+                    tracing::info!("{}", msg);
+                    let _ = session.insert("flash_message", msg).await;
+                    let _ = session.insert("flash_type", "success".to_string()).await;
+                }
+                Err(e) => {
+                    let msg = format!("❌ Failed to send email to {}: {}", name, e);
+                    tracing::error!("{}", msg);
+                    let _ = session.insert("flash_message", msg).await;
+                    let _ = session.insert("flash_type", "error".to_string()).await;
+                }
             }
 
         } else {
-            tracing::warn!("Cannot notify {}: No email account or reading data available.", name);
+            let msg = format!("⚠️ Cannot notify {}: No email account or reading data available.", name);
+            tracing::warn!("{}", msg);
+            let _ = session.insert("flash_message", msg).await;
+            let _ = session.insert("flash_type", "error".to_string()).await;
         }
+    } else {
+        let _ = session.insert("flash_message", "⚠️ Tenant not found.".to_string()).await;
+        let _ = session.insert("flash_type", "error".to_string()).await;
     }
     Ok(Redirect::to("/admin"))
 }
