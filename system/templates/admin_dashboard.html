@@ -14,25 +14,17 @@
         
         .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }
         
-        /* Flash Toast Banner */
         .flash-banner {
             position: fixed; top: 1.5rem; right: 1.5rem; z-index: 9999; max-width: 520px;
             padding: 1rem 1.25rem; border-radius: 10px; display: flex; align-items: center;
             gap: 1rem; font-weight: 600; font-size: 0.95rem;
             box-shadow: 0 8px 24px rgba(0,0,0,0.18); animation: slideIn 0.3s ease-out;
         }
-        @keyframes slideIn {
-            from { transform: translateX(100%); opacity: 0; }
-            to { transform: translateX(0); opacity: 1; }
-        }
+        @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
         .flash-banner.success { background: #dcfce7; color: #166534; border-left: 5px solid #16a34a; }
         .flash-banner.error { background: #fee2e2; color: #991b1b; border-left: 5px solid #dc2626; }
         .flash-banner.info { background: #e0f2fe; color: #075985; border-left: 5px solid #0284c7; }
-        .flash-close {
-            background: transparent !important; color: inherit !important; border: none;
-            width: auto !important; font-size: 1.1rem !important; cursor: pointer;
-            padding: 0 0.5rem !important; margin: 0 !important;
-        }
+        .flash-close { background: transparent !important; color: inherit !important; border: none; width: auto !important; font-size: 1.1rem !important; cursor: pointer; padding: 0 0.5rem !important; margin: 0 !important; }
 
         .grid-3-col { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5rem; margin-bottom: 2rem; }
         .col { display: flex; flex-direction: column; gap: 1.5rem; }
@@ -57,6 +49,7 @@
             overflow-x: auto; width: 100%; background: var(--bg-white);
             border-radius: 12px; box-shadow: 0 4px 6px rgba(4, 60, 188, 0.1);
             border-top: 4px solid var(--primary-blue);
+            margin-bottom: 2rem; padding: 1rem;
         }
         table { width: 100%; border-collapse: collapse; font-size: 0.95rem; white-space: nowrap; }
         th { background-color: var(--primary-blue); color: white; text-align: left; padding: 1rem; font-weight: 600; }
@@ -212,6 +205,7 @@
 
     <!-- MASTER TABLE -->
     <div class="table-container">
+        <h2>Master Property &amp; Utilities Overview</h2>
         <table>
             <thead>
                 <tr>
@@ -245,8 +239,8 @@
                     <td><strong style="color: var(--primary-blue);">{% if let Some(u) = row.units_used %}{{ u }}{% else %}-{% endif %}</strong></td>
                     <td>
                         {% if let Some(kes) = row.total_cost_kes %}
-                            <strong style="color: #16a34a;">KSh {{ kes }}</strong><br>
-                            <small style="color: #64748b;">(${{ row.total_cost.unwrap() }})</small>
+                            <strong style="color: #16a34a;">KSh {{ row.fmt_kes() }}</strong><br>
+                            <small style="color: #64748b;">(${{ row.fmt_usd() }})</small>
                         {% else %}
                             -
                         {% endif %}
@@ -294,9 +288,90 @@
         </table>
     </div>
 
+    <!-- NEW: Manual Payment Entry + Payment History -->
+    <div class="grid-3-col" style="grid-template-columns: 1fr 2fr;">
+        <div class="card">
+            <h2>Record Manual Payment</h2>
+            <form method="post" action="/admin/payments">
+                <label style="font-size: 0.85rem; font-weight: bold;">Tenant</label>
+                <select name="tenant_id" required>
+                    <option value="">Select Tenant...</option>
+                    {% for t in tenants %}
+                    <option value="{{ t.id }}">{{ t.full_name }}</option>
+                    {% endfor %}
+                </select>
+
+                <label style="font-size: 0.85rem; font-weight: bold;">Reading ID (Optional)</label>
+                <input type="number" name="reading_id" placeholder="e.g. 2">
+
+                <label style="font-size: 0.85rem; font-weight: bold;">Amount (USD)</label>
+                <input type="number" step="0.01" name="amount_usd" placeholder="0.00" required>
+
+                <label style="font-size: 0.85rem; font-weight: bold;">Amount (KES)</label>
+                <input type="number" step="0.01" name="amount_kes" placeholder="0.00" required>
+
+                <label style="font-size: 0.85rem; font-weight: bold;">Payment Method</label>
+                <select name="payment_method" required>
+                    <option value="CASH">Cash</option>
+                    <option value="MPESA">M-Pesa</option>
+                    <option value="BANK">Bank Transfer</option>
+                    <option value="CARD">Card</option>
+                </select>
+
+                <label style="font-size: 0.85rem; font-weight: bold;">Reference Code</label>
+                <input type="text" name="reference_code" placeholder="e.g. MPESA-ABC123" required>
+
+                <button type="submit" style="background: #16a34a;">💰 Record Payment</button>
+            </form>
+        </div>
+
+        <div class="table-container" style="margin-bottom: 0;">
+            <h2>Payment &amp; Billing History</h2>
+            {% if payment_history.is_empty() %}
+                <p style="color: #64748b;">No payments recorded yet. Toggle a reading to Billed or record a payment above.</p>
+            {% else %}
+            <table>
+                <thead>
+                    <tr>
+                        <th>Date Paid</th>
+                        <th>Tenant</th>
+                        <th>House / Floor</th>
+                        <th>Meter</th>
+                        <th>Prev</th>
+                        <th>Curr</th>
+                        <th>Used</th>
+                        <th>Amount (KES)</th>
+                        <th>Amount (USD)</th>
+                        <th>Method</th>
+                        <th>Ref</th>
+                        <th>Recorded By</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for p in payment_history %}
+                    <tr>
+                        <td>{{ p.paid_at.format("%Y-%m-%d %H:%M") }}</td>
+                        <td><strong>{{ p.tenant_name }}</strong></td>
+                        <td>{{ p.house_number.as_deref().unwrap_or("-") }} / Fl {{ p.floor_no.unwrap_or(0) }}</td>
+                        <td>{{ p.meter_number.as_deref().unwrap_or("-") }}</td>
+                        <td>{% if let Some(u) = p.previous_units %}{{ u }}{% else %}-{% endif %}</td>
+                        <td>{% if let Some(u) = p.current_units %}{{ u }}{% else %}-{% endif %}</td>
+                        <td>{% if let Some(u) = p.units_used %}{{ u }}{% else %}-{% endif %}</td>
+                        <td><strong style="color: #16a34a;">KSh {{ p.fmt_kes() }}</strong></td>
+                        <td>${{ p.fmt_usd() }}</td>
+                        <td>{{ p.payment_method }}</td>
+                        <td>{{ p.reference_code.as_deref().unwrap_or("-") }}</td>
+                        <td>{{ p.recorded_by_name.as_deref().unwrap_or("System") }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% endif %}
+        </div>
+    </div>
+
     <script>
         document.addEventListener('DOMContentLoaded', function() {
-            // 1. Currency Sync
             const usdInput = document.getElementById('water_rate_usd');
             const exchangeInput = document.getElementById('exchange_rate');
             const kesInput = document.getElementById('water_rate_kes');
@@ -316,7 +391,6 @@
             kesInput.addEventListener('input', calculateUsd);
             calculateKes();
 
-            // 2. Auto-fill Previous Units for Manual Reading
             const manualSelect = document.getElementById('manualMeterSelect');
             const manualPrev = document.getElementById('manualPrevUnits');
             manualSelect.addEventListener('change', function() {
@@ -324,7 +398,6 @@
                 manualPrev.value = selected.getAttribute('data-last-units') || '0.00';
             });
 
-            // 3. Auto-fill Previous Units for OCR Scan
             const ocrSelect = document.getElementById('ocrMeterId');
             const ocrPrev = document.getElementById('ocrPrevUnits');
             function syncOcrPrev() {
@@ -343,13 +416,8 @@
             formData.append('meter_image', fileInput.files[0]);
 
             try {
-                const response = await fetch('/admin/ocr', {
-                    method: 'POST',
-                    body: formData
-                });
-                
+                const response = await fetch('/admin/ocr', { method: 'POST', body: formData });
                 if (!response.ok) throw new Error(`Server status: ${response.status}`);
-
                 const data = await response.json();
                 
                 document.getElementById('scanResult').style.display = 'block';
@@ -359,7 +427,6 @@
                 document.getElementById('confirmImagePath').value = data.image_path;
                 document.getElementById('scannedImg').src = "/" + data.image_path;
 
-                // Auto-fill previous units from selected meter's last reading
                 const selectedOpt = document.getElementById('ocrMeterId').options[document.getElementById('ocrMeterId').selectedIndex];
                 document.getElementById('ocrPrevUnits').value = selectedOpt ? (selectedOpt.getAttribute('data-last-units') || '0.00') : '0.00';
             } catch (e) {

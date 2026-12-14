@@ -1,5 +1,5 @@
 use crate::auth::{AppError, AuthUser};
-use crate::models::{InvoiceView, PortalReading};
+use crate::models::{InvoiceView, PaymentHistoryRow, PortalReading};
 use askama::Template;
 use axum::{
     extract::{Path, State},
@@ -13,6 +13,7 @@ use sqlx::PgPool;
 pub struct PortalTemplate {
     pub tenant_name: String,
     pub readings: Vec<PortalReading>,
+    pub payments: Vec<PaymentHistoryRow>,
 }
 
 pub async fn dashboard(
@@ -34,8 +35,8 @@ pub async fn dashboard(
             r.previous_units::float8, 
             r.current_units::float8, 
             r.units_used::float8,
-            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_cost,
-            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8 as total_cost_kes,
+            round((r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::numeric, 2)::float8 as total_cost,
+            round((r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::numeric, 2)::float8 as total_cost_kes,
             r.is_billed
          FROM meter_readings r
          JOIN water_meters m ON r.meter_id = m.id
@@ -45,7 +46,37 @@ pub async fn dashboard(
     )
     .bind(user.id).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let tpl = PortalTemplate { tenant_name, readings };
+    // NEW: Tenant's own payment history
+    let payments: Vec<PaymentHistoryRow> = sqlx::query_as(
+        "SELECT 
+            p.id,
+            p.reading_id,
+            t.full_name as tenant_name,
+            h.house_number,
+            f.floor_no,
+            m.meter_number,
+            r.previous_units::float8 as previous_units,
+            r.current_units::float8 as current_units,
+            r.units_used::float8 as units_used,
+            p.amount_usd::float8 as amount_usd,
+            p.amount_kes::float8 as amount_kes,
+            p.payment_method,
+            p.reference_code,
+            p.paid_at,
+            NULL::text as recorded_by_name
+         FROM payments p
+         JOIN tenants t ON p.tenant_id = t.id
+         JOIN floors f ON t.floor_id = f.id
+         JOIN houses h ON f.house_id = h.id
+         LEFT JOIN water_meters m ON t.id = m.tenant_id
+         LEFT JOIN meter_readings r ON p.reading_id = r.id
+         WHERE t.user_id = $1
+         ORDER BY p.paid_at DESC
+         LIMIT 50"
+    )
+    .bind(user.id).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let tpl = PortalTemplate { tenant_name, readings, payments };
     Ok(Html(tpl.render().unwrap()))
 }
 
@@ -55,7 +86,6 @@ pub struct InvoiceTemplate {
     pub invoice: InvoiceView,
 }
 
-// UPDATED: Query directly into Option<InvoiceView>
 pub async fn view_invoice(
     user: AuthUser,
     State(pool): State<PgPool>,
@@ -75,10 +105,10 @@ pub async fn view_invoice(
             r.previous_units::float8 as previous_units,
             r.current_units::float8 as current_units,
             r.units_used::float8 as units_used,
-            (SELECT value::float8 FROM settings WHERE key = 'water_rate') as water_rate_usd,
-            (SELECT value::float8 FROM settings WHERE key = 'exchange_rate_kes') as exchange_rate_kes,
-            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::float8 as total_usd,
-            (r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::float8 as total_kes,
+            round((SELECT value::numeric FROM settings WHERE key = 'water_rate'), 2)::float8 as water_rate_usd,
+            round((SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'), 2)::float8 as exchange_rate_kes,
+            round((r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::numeric, 2)::float8 as total_usd,
+            round((r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::numeric, 2)::float8 as total_kes,
             r.is_billed,
             t.user_id as owner_user_id
          FROM meter_readings r
@@ -96,7 +126,6 @@ pub async fn view_invoice(
 
     let invoice = invoice.ok_or(StatusCode::NOT_FOUND)?;
 
-    // Authorization: Admin or the tenant who owns this reading
     if user.role != "ADMIN" && invoice.owner_user_id != Some(user.id) {
         return Err(StatusCode::FORBIDDEN.into());
     }

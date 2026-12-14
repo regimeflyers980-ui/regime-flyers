@@ -158,12 +158,12 @@
                     <td>{{ invoice.previous_units }}</td>
                     <td>{{ invoice.current_units }}</td>
                     <td><strong>{{ invoice.units_used }}</strong></td>
-                    <td>${{ invoice.water_rate_usd }} / unit</td>
-                    <td><strong>${{ invoice.total_usd }} USD</strong></td>
+                    <td>${{ invoice.fmt_rate_usd() }} / unit</td>
+                    <td><strong>${{ invoice.fmt_usd() }} USD</strong></td>
                 </tr>
                 <tr class="total-row">
-                    <td colspan="4">Exchange Rate: 1 USD = {{ invoice.exchange_rate_kes }} KES</td>
-                    <td colspan="2" class="kes">Total Due: KSh {{ invoice.total_kes }}</td>
+                    <td colspan="4">Exchange Rate: 1 USD = {{ invoice.fmt_exchange() }} KES</td>
+                    <td colspan="2" class="kes">Total Due: KSh {{ invoice.fmt_kes() }}</td>
                 </tr>
             </tbody>
         </table>

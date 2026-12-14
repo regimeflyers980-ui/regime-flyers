@@ -103,6 +103,15 @@ pub struct FullPropertyView {
     pub is_billed: Option<bool>,
 }
 
+impl FullPropertyView {
+    pub fn fmt_usd(&self) -> String {
+        format!("{:.2}", self.total_cost.unwrap_or(0.0))
+    }
+    pub fn fmt_kes(&self) -> String {
+        format!("{:.2}", self.total_cost_kes.unwrap_or(0.0))
+    }
+}
+
 #[derive(FromRow, Serialize)]
 pub struct PortalReading {
     pub reading_id: i32,
@@ -116,7 +125,15 @@ pub struct PortalReading {
     pub is_billed: bool,
 }
 
-// UPDATED: Includes owner_user_id for authorization without tuple decoding
+impl PortalReading {
+    pub fn fmt_usd(&self) -> String {
+        format!("{:.2}", self.total_cost)
+    }
+    pub fn fmt_kes(&self) -> String {
+        format!("{:.2}", self.total_cost_kes)
+    }
+}
+
 #[derive(FromRow, Serialize)]
 pub struct InvoiceView {
     pub reading_id: i32,
@@ -137,6 +154,21 @@ pub struct InvoiceView {
     pub total_kes: f64,
     pub is_billed: bool,
     pub owner_user_id: Option<Uuid>,
+}
+
+impl InvoiceView {
+    pub fn fmt_usd(&self) -> String {
+        format!("{:.2}", self.total_usd)
+    }
+    pub fn fmt_kes(&self) -> String {
+        format!("{:.2}", self.total_kes)
+    }
+    pub fn fmt_rate_usd(&self) -> String {
+        format!("{:.2}", self.water_rate_usd)
+    }
+    pub fn fmt_exchange(&self) -> String {
+        format!("{:.2}", self.exchange_rate_kes)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -166,4 +198,42 @@ pub struct Setting {
 pub struct SettingsForm {
     pub water_rate: String,
     pub exchange_rate: String,
+}
+
+#[derive(Deserialize)]
+pub struct PaymentForm {
+    pub tenant_id: Uuid,
+    pub reading_id: Option<i32>,
+    pub amount_usd: f64,
+    pub amount_kes: f64,
+    pub payment_method: String,
+    pub reference_code: String,
+}
+
+#[derive(FromRow, Serialize)]
+pub struct PaymentHistoryRow {
+    pub id: i32,
+    pub reading_id: Option<i32>,
+    pub tenant_name: String,
+    pub house_number: Option<String>,
+    pub floor_no: Option<i32>,
+    pub meter_number: Option<String>,
+    pub previous_units: Option<f64>,
+    pub current_units: Option<f64>,
+    pub units_used: Option<f64>,
+    pub amount_usd: f64,
+    pub amount_kes: f64,
+    pub payment_method: String,
+    pub reference_code: Option<String>,
+    pub paid_at: DateTime<Utc>,
+    pub recorded_by_name: Option<String>,
+}
+
+impl PaymentHistoryRow {
+    pub fn fmt_usd(&self) -> String {
+        format!("{:.2}", self.amount_usd)
+    }
+    pub fn fmt_kes(&self) -> String {
+        format!("{:.2}", self.amount_kes)
+    }
 }

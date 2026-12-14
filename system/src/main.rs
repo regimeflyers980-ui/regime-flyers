@@ -43,6 +43,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/admin/ocr", post(handlers::ocr::scan_meter))
         .route("/admin/ocr/confirm", post(handlers::admin::confirm_ocr_reading))
         .route("/admin/settings", post(handlers::admin::update_settings))
+        .route("/admin/payments", post(handlers::admin::record_payment))
         .route("/admin/tenants/:id/delete", post(handlers::admin::delete_tenant))
         .route("/admin/tenants/:id/create-account", post(handlers::admin::create_tenant_account))
         .route("/admin/tenants/:id/notify", post(handlers::admin::notify_tenant))

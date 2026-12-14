@@ -9,11 +9,11 @@
         }
         body { font-family: 'Segoe UI', Tahoma, sans-serif; background-color: var(--bg-light-blue); color: var(--text-dark); margin: 0; padding: 2rem; }
         .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }
-        .card { background: var(--bg-white); padding: 2rem; border-radius: 12px; box-shadow: 0 4px 6px rgba(4, 60, 188, 0.1); border-top: 4px solid var(--accent-cyan); max-width: 900px; margin: 0 auto; }
+        .card { background: var(--bg-white); padding: 2rem; border-radius: 12px; box-shadow: 0 4px 6px rgba(4, 60, 188, 0.1); border-top: 4px solid var(--accent-cyan); max-width: 1000px; margin: 0 auto 2rem auto; }
         h1, h2 { color: var(--primary-blue); }
-        table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
-        th { background-color: var(--primary-blue); color: white; text-align: left; padding: 1rem; }
-        td { padding: 1rem; border-bottom: 1px solid #e2e8f0; }
+        table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.92rem; }
+        th { background-color: var(--primary-blue); color: white; text-align: left; padding: 0.85rem; }
+        td { padding: 0.85rem; border-bottom: 1px solid #e2e8f0; }
         button { padding: 0.5rem 1rem; background: #dc2626; color: white; border: none; border-radius: 6px; cursor: pointer; }
         .btn-invoice {
             display: inline-block; padding: 0.35rem 0.7rem; background: var(--accent-cyan);
@@ -60,8 +60,8 @@
                         <td>{{ r.current_units }}</td>
                         <td><strong style="color: var(--primary-blue);">{{ r.units_used }}</strong></td>
                         <td>
-                            <strong style="color: #16a34a;">KSh {{ r.total_cost_kes }}</strong><br>
-                            <small style="color: #64748b;">(${{ r.total_cost }})</small>
+                            <strong style="color: #16a34a;">KSh {{ r.fmt_kes() }}</strong><br>
+                            <small style="color: #64748b;">(${{ r.fmt_usd() }})</small>
                         </td>
                         <td>
                             {% if r.is_billed %}
@@ -73,6 +73,41 @@
                         <td>
                             <a href="/invoice/{{ r.reading_id }}" class="btn-invoice">View / Print</a>
                         </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% endif %}
+    </div>
+
+    <!-- NEW: Payment History for Tenant -->
+    <div class="card" style="border-top-color: var(--primary-blue);">
+        <h2>My Payment History</h2>
+        {% if payments.is_empty() %}
+            <p style="color: #64748b;">No payments recorded yet.</p>
+        {% else %}
+            <table>
+                <thead>
+                    <tr>
+                        <th>Date Paid</th>
+                        <th>Meter</th>
+                        <th>Units</th>
+                        <th>Amount (KES)</th>
+                        <th>Amount (USD)</th>
+                        <th>Method</th>
+                        <th>Reference</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for p in payments %}
+                    <tr>
+                        <td>{{ p.paid_at.format("%Y-%m-%d %H:%M") }}</td>
+                        <td>{{ p.meter_number.as_deref().unwrap_or("-") }}</td>
+                        <td>{% if let Some(u) = p.units_used %}{{ u }}{% else %}-{% endif %}</td>
+                        <td><strong style="color: #16a34a;">KSh {{ p.fmt_kes() }}</strong></td>
+                        <td>${{ p.fmt_usd() }}</td>
+                        <td>{{ p.payment_method }}</td>
+                        <td>{{ p.reference_code.as_deref().unwrap_or("-") }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
