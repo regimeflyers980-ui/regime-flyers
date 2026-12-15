@@ -1,12 +1,13 @@
 use crate::auth::{hash_password, require_admin, AppError, AuthUser};
 use crate::models::{
     ConfirmOcrForm, FloorForm, FloorOption, FullPropertyView, House, HouseForm, MeterForm,
-    MeterOption, PaymentForm, PaymentHistoryRow, ReadingForm, SettingsForm, Tenant, TenantForm,
+    MeterOption, PaymentFilter, PaymentForm, PaymentHistoryRow, ReadingForm, SettingsForm, Tenant,
+    TenantForm,
 };
 use askama::Template;
 use axum::{
-    extract::{Path, State},
-    http::StatusCode,
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, Redirect},
     Form,
 };
@@ -31,11 +32,15 @@ pub struct DashboardTemplate {
     pub exchange_rate: String,
     pub flash_message: Option<String>,
     pub flash_type: Option<String>,
+    pub filter_tenant_id: String,
+    pub filter_start_date: String,
+    pub filter_end_date: String,
 }
 
 pub async fn dashboard(
     user: AuthUser,
     session: Session,
+    Query(filter): Query<PaymentFilter>,
     State(pool): State<PgPool>,
 ) -> Result<Html<String>, AppError> {
     require_admin(&user)?;
@@ -102,6 +107,10 @@ pub async fn dashboard(
          ORDER BY h.house_number, f.floor_no, t.full_name"
     ).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    let filter_uuid = filter.tenant_uuid();
+    let filter_start = filter.start_naive();
+    let filter_end = filter.end_naive();
+
     let payment_history: Vec<PaymentHistoryRow> = sqlx::query_as(
         "SELECT 
             p.id,
@@ -126,9 +135,16 @@ pub async fn dashboard(
          LEFT JOIN water_meters m ON t.id = m.tenant_id
          LEFT JOIN meter_readings r ON p.reading_id = r.id
          LEFT JOIN users u ON p.recorded_by = u.id
+         WHERE ($1::uuid IS NULL OR p.tenant_id = $1)
+           AND ($2::date IS NULL OR p.paid_at::date >= $2)
+           AND ($3::date IS NULL OR p.paid_at::date <= $3)
          ORDER BY p.paid_at DESC
          LIMIT 100"
-    ).fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    )
+    .bind(filter_uuid)
+    .bind(filter_start)
+    .bind(filter_end)
+    .fetch_all(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let water_rate: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'water_rate'")
         .fetch_one(&pool).await.unwrap_or_else(|_| "1.50".to_string());
@@ -137,8 +153,19 @@ pub async fn dashboard(
         .fetch_one(&pool).await.unwrap_or_else(|_| "130.00".to_string());
 
     let tpl = DashboardTemplate { 
-        houses, floor_options, tenants, meter_options, master_table, payment_history,
-        water_rate, exchange_rate, flash_message, flash_type,
+        houses,
+        floor_options,
+        tenants,
+        meter_options,
+        master_table,
+        payment_history,
+        water_rate,
+        exchange_rate,
+        flash_message,
+        flash_type,
+        filter_tenant_id: filter.tenant_id.clone().unwrap_or_default(),
+        filter_start_date: filter.start_date.clone().unwrap_or_default(),
+        filter_end_date: filter.end_date.clone().unwrap_or_default(),
     };
     Ok(Html(tpl.render().unwrap()))
 }
@@ -447,3 +474,287 @@ pub async fn notify_tenant(
     }
     Ok(Redirect::to("/admin"))
 }
+
+pub async fn notify_all_unbilled(
+    user: AuthUser,
+    session: Session,
+    State(pool): State<PgPool>,
+) -> Result<Redirect, AppError> {
+    require_admin(&user)?;
+
+    let unbilled: Vec<(Uuid, String, String, String, i32, f64, f64, f64, f64, f64)> = sqlx::query_as(
+        "SELECT 
+            t.id,
+            t.full_name,
+            u.email,
+            m.meter_number,
+            r.id as reading_id,
+            r.previous_units::float8,
+            r.current_units::float8,
+            r.units_used::float8,
+            round((r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::numeric, 2)::float8,
+            round((r.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::numeric, 2)::float8
+         FROM tenants t
+         JOIN users u ON t.user_id = u.id
+         JOIN water_meters m ON m.tenant_id = t.id
+         JOIN LATERAL (
+             SELECT id, previous_units, current_units, units_used, is_billed
+             FROM meter_readings
+             WHERE meter_id = m.id
+             ORDER BY reading_date DESC LIMIT 1
+         ) r ON true
+         WHERE r.is_billed = FALSE"
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if unbilled.is_empty() {
+        let _ = session.insert("flash_message", "ℹ️ No unbilled tenants found.".to_string()).await;
+        let _ = session.insert("flash_type", "info".to_string()).await;
+        return Ok(Redirect::to("/admin"));
+    }
+
+    let smtp_user = std::env::var("SMTP_USER").unwrap_or_default();
+    let smtp_pass = std::env::var("SMTP_PASS").unwrap_or_default();
+    let smtp_host = std::env::var("SMTP_HOST").unwrap_or_else(|_| "smtp-relay.brevo.com".into());
+    let smtp_port: u16 = std::env::var("SMTP_PORT").unwrap_or_else(|_| "587".into()).parse().unwrap_or(587);
+    let from_email = std::env::var("SMTP_FROM").unwrap_or_else(|_| smtp_user.clone());
+    let from_name = std::env::var("SMTP_FROM_NAME").unwrap_or_else(|_| "Regime Flyers".into());
+
+    let creds = Credentials::new(smtp_user, smtp_pass);
+    let mailer = AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&smtp_host)
+        .unwrap()
+        .port(smtp_port)
+        .credentials(creds)
+        .build();
+
+    let mut sent = 0usize;
+    let mut failed = 0usize;
+
+    for (_tid, name, email_to, meter, reading_id, prev, curr, used, usd_val, kes_val) in unbilled {
+        let email_body = format!(
+            "<h2>Regime Flyers - Water Bill</h2>
+             <p>Hello <strong>{}</strong>,</p>
+             <p>Here is your latest water consumption summary for meter <strong>{}</strong>.</p>
+             <ul>
+                <li>Previous Reading: {}</li>
+                <li>Current Reading: {}</li>
+                <li><strong>Units Used: {}</strong></li>
+             </ul>
+             <h3>Total Amount Due: KSh {:.2} (${:.2})</h3>
+             <p>Thank you for your continued tenancy.</p>",
+            name, meter, prev, curr, used, kes_val, usd_val
+        );
+
+        let email = match Message::builder()
+            .from(format!("{} <{}>", from_name, from_email).parse().unwrap())
+            .to(email_to.parse().unwrap())
+            .subject("Your Water Bill from Regime Flyers")
+            .header(ContentType::TEXT_HTML)
+            .body(email_body)
+        {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::error!("Email build error for {}: {:?}", name, e);
+                failed += 1;
+                continue;
+            }
+        };
+
+        match mailer.send(email).await {
+            Ok(_) => {
+                let _ = sqlx::query("UPDATE meter_readings SET is_billed = TRUE WHERE id = $1")
+                    .bind(reading_id)
+                    .execute(&pool)
+                    .await;
+                sent += 1;
+                tracing::info!("📧 Bulk notified {} (KSh {:.2})", name, kes_val);
+            }
+            Err(e) => {
+                tracing::error!("Failed bulk email to {}: {:?}", name, e);
+                failed += 1;
+            }
+        }
+    }
+
+    let msg = format!("📢 Bulk notify complete: {} sent, {} failed.", sent, failed);
+    let _ = session.insert("flash_message", msg).await;
+    let _ = session.insert(
+        "flash_type",
+        if failed == 0 { "success".to_string() } else { "info".to_string() },
+    )
+    .await;
+
+    Ok(Redirect::to("/admin"))
+}
+
+#[derive(Template)]
+#[template(path = "payments_report.html")]
+pub struct PaymentsReportTemplate {
+    pub payments: Vec<PaymentHistoryRow>,
+    pub filter_label: String,
+    pub date_label: String,
+    pub generated_at: String,
+    pub total_kes: String,
+    pub total_usd: String,
+}
+
+pub async fn print_payments_report(
+    user: AuthUser,
+    Query(filter): Query<PaymentFilter>,
+    State(pool): State<PgPool>,
+) -> Result<Html<String>, AppError> {
+    require_admin(&user)?;
+
+    let filter_uuid = filter.tenant_uuid();
+    let filter_start = filter.start_naive();
+    let filter_end = filter.end_naive();
+
+    let payments: Vec<PaymentHistoryRow> = sqlx::query_as(
+        "SELECT 
+            p.id,
+            p.reading_id,
+            t.full_name as tenant_name,
+            h.house_number,
+            f.floor_no,
+            m.meter_number,
+            r.previous_units::float8 as previous_units,
+            r.current_units::float8 as current_units,
+            r.units_used::float8 as units_used,
+            p.amount_usd::float8 as amount_usd,
+            p.amount_kes::float8 as amount_kes,
+            p.payment_method,
+            p.reference_code,
+            p.paid_at,
+            u.full_name as recorded_by_name
+         FROM payments p
+         JOIN tenants t ON p.tenant_id = t.id
+         JOIN floors f ON t.floor_id = f.id
+         JOIN houses h ON f.house_id = h.id
+         LEFT JOIN water_meters m ON t.id = m.tenant_id
+         LEFT JOIN meter_readings r ON p.reading_id = r.id
+         LEFT JOIN users u ON p.recorded_by = u.id
+         WHERE ($1::uuid IS NULL OR p.tenant_id = $1)
+           AND ($2::date IS NULL OR p.paid_at::date >= $2)
+           AND ($3::date IS NULL OR p.paid_at::date <= $3)
+         ORDER BY p.paid_at DESC"
+    )
+    .bind(filter_uuid)
+    .bind(filter_start)
+    .bind(filter_end)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let filter_label: String = if let Some(uid) = filter_uuid {
+        let name: Option<String> = sqlx::query_scalar("SELECT full_name FROM tenants WHERE id = $1")
+            .bind(uid)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        name.unwrap_or_else(|| "All Tenants".to_string())
+    } else {
+        "All Tenants".to_string()
+    };
+
+    let date_label = match (filter_start, filter_end) {
+        (Some(s), Some(e)) => format!("{} to {}", s, e),
+        (Some(s), None) => format!("From {}", s),
+        (None, Some(e)) => format!("Up to {}", e),
+        (None, None) => "All Dates".to_string(),
+    };
+
+    let sum_kes: f64 = payments.iter().map(|p| p.amount_kes).sum();
+    let sum_usd: f64 = payments.iter().map(|p| p.amount_usd).sum();
+
+    let tpl = PaymentsReportTemplate {
+        payments,
+        filter_label,
+        date_label,
+        generated_at: chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string(),
+        total_kes: format!("{:.2}", sum_kes),
+        total_usd: format!("{:.2}", sum_usd),
+    };
+    Ok(Html(tpl.render().unwrap()))
+}
+
+pub async fn export_payments_csv(
+    user: AuthUser,
+    Query(filter): Query<PaymentFilter>,
+    State(pool): State<PgPool>,
+) -> Result<(HeaderMap, String), AppError> {
+    require_admin(&user)?;
+
+    let filter_uuid = filter.tenant_uuid();
+    let filter_start = filter.start_naive();
+    let filter_end = filter.end_naive();
+
+    let payments: Vec<PaymentHistoryRow> = sqlx::query_as(
+        "SELECT 
+            p.id,
+            p.reading_id,
+            t.full_name as tenant_name,
+            h.house_number,
+            f.floor_no,
+            m.meter_number,
+            r.previous_units::float8 as previous_units,
+            r.current_units::float8 as current_units,
+            r.units_used::float8 as units_used,
+            p.amount_usd::float8 as amount_usd,
+            p.amount_kes::float8 as amount_kes,
+            p.payment_method,
+            p.reference_code,
+            p.paid_at,
+            u.full_name as recorded_by_name
+         FROM payments p
+         JOIN tenants t ON p.tenant_id = t.id
+         JOIN floors f ON t.floor_id = f.id
+         JOIN houses h ON f.house_id = h.id
+         LEFT JOIN water_meters m ON t.id = m.tenant_id
+         LEFT JOIN meter_readings r ON p.reading_id = r.id
+         LEFT JOIN users u ON p.recorded_by = u.id
+         WHERE ($1::uuid IS NULL OR p.tenant_id = $1)
+           AND ($2::date IS NULL OR p.paid_at::date >= $2)
+           AND ($3::date IS NULL OR p.paid_at::date <= $3)
+         ORDER BY p.paid_at DESC"
+    )
+    .bind(filter_uuid)
+    .bind(filter_start)
+    .bind(filter_end)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let esc = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let mut csv = String::from("Date Paid,Tenant,House,Floor,Meter,Previous,Current,Used,Amount KES,Amount USD,Method,Reference,Recorded By\n");
+
+    for p in payments {
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{:.2},{:.2},{},{},{}\n",
+            esc(&p.paid_at.format("%Y-%m-%d %H:%M").to_string()),
+            esc(&p.tenant_name),
+            esc(p.house_number.as_deref().unwrap_or("")),
+            p.floor_no.map(|f| f.to_string()).unwrap_or_default(),
+            esc(p.meter_number.as_deref().unwrap_or("")),
+            p.previous_units.map(|u| u.to_string()).unwrap_or_default(),
+            p.current_units.map(|u| u.to_string()).unwrap_or_default(),
+            p.units_used.map(|u| u.to_string()).unwrap_or_default(),
+            p.amount_kes,
+            p.amount_usd,
+            esc(&p.payment_method),
+            esc(p.reference_code.as_deref().unwrap_or("")),
+            esc(p.recorded_by_name.as_deref().unwrap_or("System")),
+        ));
+    }
+
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, "text/csv; charset=utf-8".parse().unwrap());
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        "attachment; filename=\"regime_flyers_payments.csv\"".parse().unwrap(),
+    );
+
+    Ok((headers, csv))
+}
+

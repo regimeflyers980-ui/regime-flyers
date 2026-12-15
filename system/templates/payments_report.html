@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Payment Report - Regime Flyers</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; margin: 0; padding: 2rem; color: #1f2937; background: #fff; }
+        .header { display: flex; justify-content: space-between; border-bottom: 3px solid #043cbc; padding-bottom: 1rem; margin-bottom: 1.5rem; }
+        h1 { color: #043cbc; margin: 0; }
+        .meta { text-align: right; font-size: 0.9rem; color: #475569; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-top: 1rem; }
+        th { background: #043cbc; color: white; text-align: left; padding: 0.7rem; }
+        td { padding: 0.7rem; border-bottom: 1px solid #e2e8f0; }
+        tr:nth-child(even) { background: #f8fafc; }
+        .total-row { background: #eff6ff; font-weight: 700; color: #043cbc; }
+        .actions { margin-top: 1.5rem; display: flex; gap: 1rem; }
+        .btn { padding: 0.65rem 1.2rem; background: #16a34a; color: white; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; text-decoration: none; }
+        .btn-back { background: #043cbc; }
+        @media print { .actions { display: none; } body { padding: 0; } }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div>
+            <h1>Regime Flyers</h1>
+            <div style="color:#64748b;">Payment &amp; Billing Report</div>
+        </div>
+        <div class="meta">
+            <div><strong>Tenant:</strong> {{ filter_label }}</div>
+            <div><strong>Period:</strong> {{ date_label }}</div>
+            <div><strong>Generated:</strong> {{ generated_at }}</div>
+        </div>
+    </div>
+
+    {% if payments.is_empty() %}
+        <p>No payments found for this filter.</p>
+    {% else %}
+    <table>
+        <thead>
+            <tr>
+                <th>Date</th>
+                <th>Tenant</th>
+                <th>House / Floor</th>
+                <th>Meter</th>
+                <th>Prev</th>
+                <th>Curr</th>
+                <th>Used</th>
+                <th>KES</th>
+                <th>USD</th>
+                <th>Method</th>
+                <th>Ref</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for p in payments %}
+            <tr>
+                <td>{{ p.paid_at.format("%Y-%m-%d %H:%M") }}</td>
+                <td><strong>{{ p.tenant_name }}</strong></td>
+                <td>{{ p.house_number.as_deref().unwrap_or("-") }} / Fl {{ p.floor_no.unwrap_or(0) }}</td>
+                <td>{{ p.meter_number.as_deref().unwrap_or("-") }}</td>
+                <td>{% if let Some(u) = p.previous_units %}{{ u }}{% else %}-{% endif %}</td>
+                <td>{% if let Some(u) = p.current_units %}{{ u }}{% else %}-{% endif %}</td>
+                <td>{% if let Some(u) = p.units_used %}{{ u }}{% else %}-{% endif %}</td>
+                <td><strong>KSh {{ p.fmt_kes() }}</strong></td>
+                <td>${{ p.fmt_usd() }}</td>
+                <td>{{ p.payment_method }}</td>
+                <td>{{ p.reference_code.as_deref().unwrap_or("-") }}</td>
+            </tr>
+            {% endfor %}
+            <tr class="total-row">
+                <td colspan="7">TOTAL</td>
+                <td>KSh {{ total_kes }}</td>
+                <td>${{ total_usd }}</td>
+                <td colspan="2"></td>
+            </tr>
+        </tbody>
+    </table>
+    {% endif %}
+
+    <div class="actions">
+        <a href="/admin" class="btn btn-back">← Back to Dashboard</a>
+        <button class="btn" onclick="window.print()">🖨️ Print / Save as PDF</button>
+    </div>
+</body>
+</html>
+

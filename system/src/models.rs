@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -236,5 +236,30 @@ impl PaymentHistoryRow {
     }
     pub fn fmt_kes(&self) -> String {
         format!("{:.2}", self.amount_kes)
+    }
+}
+
+#[derive(Deserialize, Serialize, Default, Clone)]
+pub struct PaymentFilter {
+    pub tenant_id: Option<String>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+}
+
+impl PaymentFilter {
+    pub fn tenant_uuid(&self) -> Option<Uuid> {
+        self.tenant_id
+            .as_deref()
+            .and_then(|s| s.trim().parse::<Uuid>().ok())
+    }
+    pub fn start_naive(&self) -> Option<NaiveDate> {
+        self.start_date
+            .as_deref()
+            .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())
+    }
+    pub fn end_naive(&self) -> Option<NaiveDate> {
+        self.end_date
+            .as_deref()
+            .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())
     }
 }

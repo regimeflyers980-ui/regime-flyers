@@ -75,7 +75,12 @@
 
     <div class="header">
         <h1>Regime Flyers Dashboard</h1>
-        <form method="post" action="/logout"><button class="btn-logout">Logout</button></form>
+        <div style="display:flex; gap:0.75rem; align-items:center;">
+            <form method="post" action="/admin/notify-unbilled" onsubmit="return confirm('Send bill emails to all unbilled tenants?');" style="margin:0;">
+                <button type="submit" style="background:#f59e0b; width:auto;">📢 Notify All Unbilled</button>
+            </form>
+            <form method="post" action="/logout" style="margin:0;"><button class="btn-logout">Logout</button></form>
+        </div>
     </div>
 
     <div class="grid-3-col">
@@ -206,6 +211,39 @@
     <!-- MASTER TABLE -->
     <div class="table-container">
         <h2>Master Property &amp; Utilities Overview</h2>
+            <form method="get" action="/admin" style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1rem; align-items:end;">
+                <div style="flex:1; min-width:160px;">
+                    <label style="font-size:0.75rem; font-weight:bold;">Filter Tenant</label>
+                    <select id="filterTenantId" name="tenant_id" style="margin-bottom:0;">
+                        <option value="">All Tenants</option>
+                        {% for t in tenants %}
+                        <option value="{{ t.id }}">{{ t.full_name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div style="width:130px;">
+                    <label style="font-size:0.75rem; font-weight:bold;">From</label>
+                    <input type="date" name="start_date" value="{{ filter_start_date }}" style="margin-bottom:0;">
+                </div>
+                <div style="width:130px;">
+                    <label style="font-size:0.75rem; font-weight:bold;">To</label>
+                    <input type="date" name="end_date" value="{{ filter_end_date }}" style="margin-bottom:0;">
+                </div>
+                <div style="display:flex; gap:0.4rem;">
+                    <button type="submit" style="width:auto; padding:0.5rem 0.8rem;">🔍 Filter</button>
+                    <a href="/admin" style="padding:0.5rem 0.8rem; background:#64748b; color:white; border-radius:6px; text-decoration:none; font-size:0.85rem; font-weight:600;">Reset</a>
+                </div>
+            </form>
+            <div style="display:flex; gap:0.5rem; margin-bottom:1rem; flex-wrap:wrap;">
+                <a href="/admin/payments/report?tenant_id={{ filter_tenant_id }}&start_date={{ filter_start_date }}&end_date={{ filter_end_date }}" target="_blank"
+                   style="padding:0.45rem 0.8rem; background:#043cbc; color:white; border-radius:6px; text-decoration:none; font-size:0.85rem; font-weight:600;">
+                   🖨️ Printable PDF Report
+                </a>
+                <a href="/admin/payments/export?tenant_id={{ filter_tenant_id }}&start_date={{ filter_start_date }}&end_date={{ filter_end_date }}"
+                   style="padding:0.45rem 0.8rem; background:#16a34a; color:white; border-radius:6px; text-decoration:none; font-size:0.85rem; font-weight:600;">
+                   ⬇️ Export CSV
+                </a>
+            </div>
         <table>
             <thead>
                 <tr>
@@ -416,6 +454,14 @@
             paymentUsd.addEventListener('input', calculatePaymentKes);
             paymentKes.addEventListener('input', calculatePaymentUsd);
 
+            // Preserve selected tenant filter after reload
+            const filterTenantSelect = document.getElementById('filterTenantId');
+            if (filterTenantSelect) {
+                const selectedFilter = "{{ filter_tenant_id }}";
+                if (selectedFilter) {
+                    filterTenantSelect.value = selectedFilter;
+                }
+            }
             calculateKes();
 
             // Auto-fill Previous Units for Manual Reading
