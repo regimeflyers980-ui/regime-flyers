@@ -200,10 +200,11 @@ pub struct SettingsForm {
     pub exchange_rate: String,
 }
 
+// UPDATED: reading_id is String so empty input does not fail deserialization
 #[derive(Deserialize)]
 pub struct PaymentForm {
     pub tenant_id: Uuid,
-    pub reading_id: Option<i32>,
+    pub reading_id: String,
     pub amount_usd: f64,
     pub amount_kes: f64,
     pub payment_method: String,

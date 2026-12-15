@@ -265,6 +265,7 @@ pub async fn toggle_billed(
     Ok(Redirect::to("/admin"))
 }
 
+// UPDATED: Safely parses optional reading_id from String
 pub async fn record_payment(
     user: AuthUser,
     session: Session,
@@ -273,6 +274,12 @@ pub async fn record_payment(
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
 
+    let parsed_reading_id: Option<i32> = if form.reading_id.trim().is_empty() {
+        None
+    } else {
+        form.reading_id.trim().parse::<i32>().ok()
+    };
+
     let usd = (form.amount_usd * 100.0).round() / 100.0;
     let kes = (form.amount_kes * 100.0).round() / 100.0;
 
@@ -280,7 +287,7 @@ pub async fn record_payment(
         "INSERT INTO payments (reading_id, tenant_id, amount_usd, amount_kes, payment_method, reference_code, recorded_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7)"
     )
-    .bind(form.reading_id)
+    .bind(parsed_reading_id)
     .bind(form.tenant_id)
     .bind(usd)
     .bind(kes)
@@ -291,7 +298,7 @@ pub async fn record_payment(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    if let Some(rid) = form.reading_id {
+    if let Some(rid) = parsed_reading_id {
         let _ = sqlx::query("UPDATE meter_readings SET is_billed = TRUE WHERE id = $1")
             .bind(rid)
             .execute(&pool)

@@ -288,7 +288,7 @@
         </table>
     </div>
 
-    <!-- NEW: Manual Payment Entry + Payment History -->
+    <!-- Manual Payment Entry + Payment History -->
     <div class="grid-3-col" style="grid-template-columns: 1fr 2fr;">
         <div class="card">
             <h2>Record Manual Payment</h2>
@@ -305,10 +305,10 @@
                 <input type="number" name="reading_id" placeholder="e.g. 2">
 
                 <label style="font-size: 0.85rem; font-weight: bold;">Amount (USD)</label>
-                <input type="number" step="0.01" name="amount_usd" placeholder="0.00" required>
+                <input type="number" step="0.01" id="payment_usd" name="amount_usd" placeholder="0.00" required>
 
                 <label style="font-size: 0.85rem; font-weight: bold;">Amount (KES)</label>
-                <input type="number" step="0.01" name="amount_kes" placeholder="0.00" required>
+                <input type="number" step="0.01" id="payment_kes" name="amount_kes" placeholder="0.00" required>
 
                 <label style="font-size: 0.85rem; font-weight: bold;">Payment Method</label>
                 <select name="payment_method" required>
@@ -376,6 +376,10 @@
             const exchangeInput = document.getElementById('exchange_rate');
             const kesInput = document.getElementById('water_rate_kes');
 
+            // Payment form USD <-> KES
+            const paymentUsd = document.getElementById('payment_usd');
+            const paymentKes = document.getElementById('payment_kes');
+
             function calculateKes() {
                 const usd = parseFloat(usdInput.value) || 0;
                 const exchange = parseFloat(exchangeInput.value) || 1;
@@ -386,11 +390,35 @@
                 const exchange = parseFloat(exchangeInput.value) || 1;
                 usdInput.value = (kes / exchange).toFixed(2);
             }
+
+            function calculatePaymentKes() {
+                const usd = parseFloat(paymentUsd.value) || 0;
+                const exchange = parseFloat(exchangeInput.value) || 1;
+                if (paymentUsd.value !== "") {
+                    paymentKes.value = (usd * exchange).toFixed(2);
+                }
+            }
+            function calculatePaymentUsd() {
+                const kes = parseFloat(paymentKes.value) || 0;
+                const exchange = parseFloat(exchangeInput.value) || 1;
+                if (paymentKes.value !== "") {
+                    paymentUsd.value = (kes / exchange).toFixed(2);
+                }
+            }
+
             usdInput.addEventListener('input', calculateKes);
-            exchangeInput.addEventListener('input', calculateKes);
+            exchangeInput.addEventListener('input', function() {
+                calculateKes();
+                if (paymentUsd.value !== "") calculatePaymentKes();
+            });
             kesInput.addEventListener('input', calculateUsd);
+
+            paymentUsd.addEventListener('input', calculatePaymentKes);
+            paymentKes.addEventListener('input', calculatePaymentUsd);
+
             calculateKes();
 
+            // Auto-fill Previous Units for Manual Reading
             const manualSelect = document.getElementById('manualMeterSelect');
             const manualPrev = document.getElementById('manualPrevUnits');
             manualSelect.addEventListener('change', function() {
@@ -398,6 +426,7 @@
                 manualPrev.value = selected.getAttribute('data-last-units') || '0.00';
             });
 
+            // Auto-fill Previous Units for OCR Scan
             const ocrSelect = document.getElementById('ocrMeterId');
             const ocrPrev = document.getElementById('ocrPrevUnits');
             function syncOcrPrev() {
