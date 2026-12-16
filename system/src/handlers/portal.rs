@@ -69,7 +69,15 @@ pub async fn dashboard(
          JOIN floors f ON t.floor_id = f.id
          JOIN houses h ON f.house_id = h.id
          LEFT JOIN water_meters m ON t.id = m.tenant_id
-         LEFT JOIN meter_readings r ON p.reading_id = r.id
+         LEFT JOIN LATERAL (
+             SELECT r2.id, r2.previous_units, r2.current_units, r2.units_used
+             FROM meter_readings r2
+             JOIN water_meters m2 ON r2.meter_id = m2.id
+             WHERE (p.reading_id IS NOT NULL AND r2.id = p.reading_id)
+                OR (p.reading_id IS NULL AND m2.tenant_id = p.tenant_id)
+             ORDER BY CASE WHEN p.reading_id IS NOT NULL THEN 0 ELSE 1 END, r2.reading_date DESC
+             LIMIT 1
+         ) r ON true
          WHERE t.user_id = $1
          ORDER BY p.paid_at DESC
          LIMIT 50"

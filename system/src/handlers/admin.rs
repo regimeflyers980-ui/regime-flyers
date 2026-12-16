@@ -133,7 +133,15 @@ pub async fn dashboard(
          JOIN floors f ON t.floor_id = f.id
          JOIN houses h ON f.house_id = h.id
          LEFT JOIN water_meters m ON t.id = m.tenant_id
-         LEFT JOIN meter_readings r ON p.reading_id = r.id
+         LEFT JOIN LATERAL (
+             SELECT r2.id, r2.previous_units, r2.current_units, r2.units_used
+             FROM meter_readings r2
+             JOIN water_meters m2 ON r2.meter_id = m2.id
+             WHERE (p.reading_id IS NOT NULL AND r2.id = p.reading_id)
+                OR (p.reading_id IS NULL AND m2.tenant_id = p.tenant_id)
+             ORDER BY CASE WHEN p.reading_id IS NOT NULL THEN 0 ELSE 1 END, r2.reading_date DESC
+             LIMIT 1
+         ) r ON true
          LEFT JOIN users u ON p.recorded_by = u.id
          WHERE ($1::uuid IS NULL OR p.tenant_id = $1)
            AND ($2::date IS NULL OR p.paid_at::date >= $2)
@@ -301,11 +309,27 @@ pub async fn record_payment(
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
 
-    let parsed_reading_id: Option<i32> = if form.reading_id.trim().is_empty() {
+    let mut parsed_reading_id: Option<i32> = if form.reading_id.trim().is_empty() {
         None
     } else {
         form.reading_id.trim().parse::<i32>().ok()
     };
+
+    // Auto-resolve to the tenant's latest reading if left blank
+    if parsed_reading_id.is_none() {
+        parsed_reading_id = sqlx::query_scalar(
+            "SELECT r.id
+             FROM meter_readings r
+             JOIN water_meters m ON r.meter_id = m.id
+             WHERE m.tenant_id = $1
+             ORDER BY r.reading_date DESC
+             LIMIT 1"
+        )
+        .bind(form.tenant_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
 
     let usd = (form.amount_usd * 100.0).round() / 100.0;
     let kes = (form.amount_kes * 100.0).round() / 100.0;
@@ -633,7 +657,15 @@ pub async fn print_payments_report(
          JOIN floors f ON t.floor_id = f.id
          JOIN houses h ON f.house_id = h.id
          LEFT JOIN water_meters m ON t.id = m.tenant_id
-         LEFT JOIN meter_readings r ON p.reading_id = r.id
+         LEFT JOIN LATERAL (
+             SELECT r2.id, r2.previous_units, r2.current_units, r2.units_used
+             FROM meter_readings r2
+             JOIN water_meters m2 ON r2.meter_id = m2.id
+             WHERE (p.reading_id IS NOT NULL AND r2.id = p.reading_id)
+                OR (p.reading_id IS NULL AND m2.tenant_id = p.tenant_id)
+             ORDER BY CASE WHEN p.reading_id IS NOT NULL THEN 0 ELSE 1 END, r2.reading_date DESC
+             LIMIT 1
+         ) r ON true
          LEFT JOIN users u ON p.recorded_by = u.id
          WHERE ($1::uuid IS NULL OR p.tenant_id = $1)
            AND ($2::date IS NULL OR p.paid_at::date >= $2)
@@ -712,7 +744,15 @@ pub async fn export_payments_csv(
          JOIN floors f ON t.floor_id = f.id
          JOIN houses h ON f.house_id = h.id
          LEFT JOIN water_meters m ON t.id = m.tenant_id
-         LEFT JOIN meter_readings r ON p.reading_id = r.id
+         LEFT JOIN LATERAL (
+             SELECT r2.id, r2.previous_units, r2.current_units, r2.units_used
+             FROM meter_readings r2
+             JOIN water_meters m2 ON r2.meter_id = m2.id
+             WHERE (p.reading_id IS NOT NULL AND r2.id = p.reading_id)
+                OR (p.reading_id IS NULL AND m2.tenant_id = p.tenant_id)
+             ORDER BY CASE WHEN p.reading_id IS NOT NULL THEN 0 ELSE 1 END, r2.reading_date DESC
+             LIMIT 1
+         ) r ON true
          LEFT JOIN users u ON p.recorded_by = u.id
          WHERE ($1::uuid IS NULL OR p.tenant_id = $1)
            AND ($2::date IS NULL OR p.paid_at::date >= $2)
