@@ -44,6 +44,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/admin/ocr/confirm", post(handlers::admin::confirm_ocr_reading))
         .route("/admin/settings", post(handlers::admin::update_settings))
         .route("/admin/payments", post(handlers::admin::record_payment))
+        .route("/admin/payments/:id/delete", post(handlers::admin::delete_payment))
+        .route("/admin/payments/:id/amend", post(handlers::admin::amend_payment))
         .route("/admin/notify-unbilled", post(handlers::admin::notify_all_unbilled))
         .route("/admin/payments/report", get(handlers::admin::print_payments_report))
         .route("/admin/payments/export", get(handlers::admin::export_payments_csv))

@@ -1,7 +1,7 @@
 use crate::auth::{hash_password, require_admin, AppError, AuthUser};
 use crate::models::{
-    ConfirmOcrForm, FloorForm, FloorOption, FullPropertyView, House, HouseForm, MeterForm,
-    MeterOption, PaymentFilter, PaymentForm, PaymentHistoryRow, ReadingForm, SettingsForm, Tenant,
+    AmendPaymentForm, ConfirmOcrForm, FloorForm, FloorOption, FullPropertyView, House, HouseForm, MeterForm,
+    MeterOption, PaymentFilter, PaymentForm, PaymentHistoryRow, ReadingForm, StatsSummary, SettingsForm, Tenant,
     TenantForm,
 };
 use askama::Template;
@@ -35,6 +35,7 @@ pub struct DashboardTemplate {
     pub filter_tenant_id: String,
     pub filter_start_date: String,
     pub filter_end_date: String,
+    pub stats: StatsSummary,
 }
 
 pub async fn dashboard(
@@ -125,6 +126,8 @@ pub async fn dashboard(
             p.amount_usd::float8 as amount_usd,
             p.amount_kes::float8 as amount_kes,
             p.payment_method,
+            p.payment_type,
+            p.notes,
             p.reference_code,
             p.paid_at,
             u.full_name as recorded_by_name
@@ -160,6 +163,60 @@ pub async fn dashboard(
     let exchange_rate: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'exchange_rate_kes'")
         .fetch_one(&pool).await.unwrap_or_else(|_| "130.00".to_string());
 
+    let stats: StatsSummary = sqlx::query_as(
+        "SELECT
+            COALESCE((SELECT SUM(amount_kes) FROM payments), 0)::float8 as total_paid_kes,
+            COALESCE((SELECT SUM(amount_usd) FROM payments), 0)::float8 as total_paid_usd,
+            COALESCE((SELECT SUM(amount_kes) FROM payments WHERE payment_type = 'WATER'), 0)::float8 as water_paid_kes,
+            COALESCE((SELECT SUM(amount_kes) FROM payments WHERE payment_type = 'HOUSE_RENT'), 0)::float8 as rent_paid_kes,
+            COALESCE((
+                SELECT SUM(round((lr.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::numeric, 2))
+                FROM (
+                    SELECT DISTINCT ON (m.id) r.units_used, r.is_billed
+                    FROM water_meters m
+                    JOIN meter_readings r ON r.meter_id = m.id
+                    ORDER BY m.id, r.reading_date DESC
+                ) lr WHERE lr.is_billed = FALSE
+            ), 0)::float8 as outstanding_kes,
+            COALESCE((
+                SELECT SUM(round((lr.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::numeric, 2))
+                FROM (
+                    SELECT DISTINCT ON (m.id) r.units_used, r.is_billed
+                    FROM water_meters m
+                    JOIN meter_readings r ON r.meter_id = m.id
+                    ORDER BY m.id, r.reading_date DESC
+                ) lr WHERE lr.is_billed = FALSE
+            ), 0)::float8 as outstanding_usd,
+            COALESCE((
+                SELECT SUM(round((lr.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate') * (SELECT value::numeric FROM settings WHERE key = 'exchange_rate_kes'))::numeric, 2))
+                FROM (
+                    SELECT DISTINCT ON (m.id) r.units_used, r.is_billed
+                    FROM water_meters m
+                    JOIN meter_readings r ON r.meter_id = m.id
+                    ORDER BY m.id, r.reading_date DESC
+                ) lr WHERE lr.is_billed = TRUE
+            ), 0)::float8 as cleared_kes,
+            COALESCE((
+                SELECT SUM(round((lr.units_used * (SELECT value::numeric FROM settings WHERE key = 'water_rate'))::numeric, 2))
+                FROM (
+                    SELECT DISTINCT ON (m.id) r.units_used, r.is_billed
+                    FROM water_meters m
+                    JOIN meter_readings r ON r.meter_id = m.id
+                    ORDER BY m.id, r.reading_date DESC
+                ) lr WHERE lr.is_billed = TRUE
+            ), 0)::float8 as cleared_usd,
+            (SELECT COUNT(*) FROM payments)::bigint as paid_count,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM (
+                    SELECT DISTINCT ON (m.id) r.is_billed
+                    FROM water_meters m
+                    JOIN meter_readings r ON r.meter_id = m.id
+                    ORDER BY m.id, r.reading_date DESC
+                ) lr WHERE lr.is_billed = FALSE
+            ), 0)::bigint as unbilled_count"
+    ).fetch_one(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
     let tpl = DashboardTemplate { 
         houses,
         floor_options,
@@ -171,6 +228,7 @@ pub async fn dashboard(
         exchange_rate,
         flash_message,
         flash_type,
+        stats,
         filter_tenant_id: filter.tenant_id.clone().unwrap_or_default(),
         filter_start_date: filter.start_date.clone().unwrap_or_default(),
         filter_end_date: filter.end_date.clone().unwrap_or_default(),
@@ -309,11 +367,27 @@ pub async fn record_payment(
 ) -> Result<Redirect, AppError> {
     require_admin(&user)?;
 
+    let ptype = form.payment_type.clone().unwrap_or_else(|| "WATER".to_string());
     let mut parsed_reading_id: Option<i32> = if form.reading_id.trim().is_empty() {
         None
     } else {
         form.reading_id.trim().parse::<i32>().ok()
     };
+
+    if ptype == "WATER" && parsed_reading_id.is_none() {
+        parsed_reading_id = sqlx::query_scalar(
+            "SELECT r.id
+             FROM meter_readings r
+             JOIN water_meters m ON r.meter_id = m.id
+             WHERE m.tenant_id = $1
+             ORDER BY r.reading_date DESC
+             LIMIT 1"
+        )
+        .bind(form.tenant_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
 
     // Auto-resolve to the tenant's latest reading if left blank
     if parsed_reading_id.is_none() {
@@ -335,8 +409,8 @@ pub async fn record_payment(
     let kes = (form.amount_kes * 100.0).round() / 100.0;
 
     sqlx::query(
-        "INSERT INTO payments (reading_id, tenant_id, amount_usd, amount_kes, payment_method, reference_code, recorded_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)"
+        "INSERT INTO payments (reading_id, tenant_id, amount_usd, amount_kes, payment_method, reference_code, recorded_by, payment_type, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
     )
     .bind(parsed_reading_id)
     .bind(form.tenant_id)
@@ -345,15 +419,19 @@ pub async fn record_payment(
     .bind(&form.payment_method)
     .bind(&form.reference_code)
     .bind(user.id)
+    .bind(&ptype)
+    .bind(&form.notes)
     .execute(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    if let Some(rid) = parsed_reading_id {
-        let _ = sqlx::query("UPDATE meter_readings SET is_billed = TRUE WHERE id = $1")
-            .bind(rid)
-            .execute(&pool)
-            .await;
+    if ptype == "WATER" {
+        if let Some(rid) = parsed_reading_id {
+            let _ = sqlx::query("UPDATE meter_readings SET is_billed = TRUE WHERE id = $1")
+                .bind(rid)
+                .execute(&pool)
+                .await;
+        }
     }
 
     let _ = session.insert("flash_message", "💰 Payment recorded successfully.".to_string()).await;
@@ -649,6 +727,8 @@ pub async fn print_payments_report(
             p.amount_usd::float8 as amount_usd,
             p.amount_kes::float8 as amount_kes,
             p.payment_method,
+            p.payment_type,
+            p.notes,
             p.reference_code,
             p.paid_at,
             u.full_name as recorded_by_name
@@ -736,6 +816,8 @@ pub async fn export_payments_csv(
             p.amount_usd::float8 as amount_usd,
             p.amount_kes::float8 as amount_kes,
             p.payment_method,
+            p.payment_type,
+            p.notes,
             p.reference_code,
             p.paid_at,
             u.full_name as recorded_by_name
@@ -798,3 +880,69 @@ pub async fn export_payments_csv(
     Ok((headers, csv))
 }
 
+pub async fn delete_payment(
+    user: AuthUser,
+    session: Session,
+    State(pool): State<PgPool>,
+    Path(payment_id): Path<i32>,
+) -> Result<Redirect, AppError> {
+    require_admin(&user)?;
+
+    let deleted: Option<Option<i32>> = sqlx::query_scalar(
+        "DELETE FROM payments WHERE id = $1 RETURNING reading_id"
+    )
+    .bind(payment_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if let Some(Some(rid)) = deleted {
+        let _ = sqlx::query("UPDATE meter_readings SET is_billed = FALSE WHERE id = $1")
+            .bind(rid)
+            .execute(&pool)
+            .await;
+    }
+
+    let _ = session.insert("flash_message", "🗑️ Payment deleted.".to_string()).await;
+    let _ = session.insert("flash_type", "info".to_string()).await;
+
+    Ok(Redirect::to("/admin"))
+}
+
+pub async fn amend_payment(
+    user: AuthUser,
+    session: Session,
+    State(pool): State<PgPool>,
+    Path(payment_id): Path<i32>,
+    Form(form): Form<AmendPaymentForm>,
+) -> Result<Redirect, AppError> {
+    require_admin(&user)?;
+
+    let ptype = form.payment_type.unwrap_or_else(|| "WATER".to_string());
+    let usd = (form.amount_usd * 100.0).round() / 100.0;
+    let kes = (form.amount_kes * 100.0).round() / 100.0;
+
+    sqlx::query(
+        "UPDATE payments SET
+            amount_usd = $1,
+            amount_kes = $2,
+            payment_method = $3,
+            payment_type = $4,
+            reference_code = $5
+         WHERE id = $6"
+    )
+    .bind(usd)
+    .bind(kes)
+    .bind(&form.payment_method)
+    .bind(&ptype)
+    .bind(&form.reference_code)
+    .bind(payment_id)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let _ = session.insert("flash_message", "✏️ Payment updated successfully.".to_string()).await;
+    let _ = session.insert("flash_type", "success".to_string()).await;
+
+    Ok(Redirect::to("/admin"))
+}

@@ -209,6 +209,8 @@ pub struct PaymentForm {
     pub amount_kes: f64,
     pub payment_method: String,
     pub reference_code: String,
+    pub payment_type: Option<String>,
+    pub notes: Option<String>,
 }
 
 #[derive(FromRow, Serialize)]
@@ -228,6 +230,8 @@ pub struct PaymentHistoryRow {
     pub reference_code: Option<String>,
     pub paid_at: DateTime<Utc>,
     pub recorded_by_name: Option<String>,
+    pub payment_type: String,
+    pub notes: Option<String>,
 }
 
 impl PaymentHistoryRow {
@@ -262,4 +266,38 @@ impl PaymentFilter {
             .as_deref()
             .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())
     }
+}
+
+#[derive(Deserialize)]
+pub struct AmendPaymentForm {
+    pub amount_usd: f64,
+    pub amount_kes: f64,
+    pub payment_method: String,
+    pub payment_type: Option<String>,
+    pub reference_code: String,
+}
+
+#[derive(FromRow, Serialize, Default)]
+pub struct StatsSummary {
+    pub total_paid_kes: f64,
+    pub total_paid_usd: f64,
+    pub water_paid_kes: f64,
+    pub rent_paid_kes: f64,
+    pub outstanding_kes: f64,
+    pub outstanding_usd: f64,
+    pub cleared_kes: f64,
+    pub cleared_usd: f64,
+    pub paid_count: i64,
+    pub unbilled_count: i64,
+}
+
+impl StatsSummary {
+    pub fn fmt_paid_kes(&self) -> String { format!("{:.2}", self.total_paid_kes) }
+    pub fn fmt_paid_usd(&self) -> String { format!("{:.2}", self.total_paid_usd) }
+    pub fn fmt_water_paid(&self) -> String { format!("{:.2}", self.water_paid_kes) }
+    pub fn fmt_rent_paid(&self) -> String { format!("{:.2}", self.rent_paid_kes) }
+    pub fn fmt_out_kes(&self) -> String { format!("{:.2}", self.outstanding_kes) }
+    pub fn fmt_out_usd(&self) -> String { format!("{:.2}", self.outstanding_usd) }
+    pub fn fmt_clear_kes(&self) -> String { format!("{:.2}", self.cleared_kes) }
+    pub fn fmt_clear_usd(&self) -> String { format!("{:.2}", self.cleared_usd) }
 }

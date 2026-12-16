@@ -61,6 +61,8 @@ pub async fn dashboard(
             p.amount_usd::float8 as amount_usd,
             p.amount_kes::float8 as amount_kes,
             p.payment_method,
+            p.payment_type,
+            NULL::text as notes,
             p.reference_code,
             p.paid_at,
             NULL::text as recorded_by_name

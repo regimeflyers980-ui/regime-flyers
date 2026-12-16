@@ -50,8 +50,10 @@
             border-radius: 12px; box-shadow: 0 4px 6px rgba(4, 60, 188, 0.1);
             border-top: 4px solid var(--primary-blue);
             margin-bottom: 2rem; padding: 1rem;
+            min-width: 0; box-sizing: border-box;
         }
         table { width: 100%; border-collapse: collapse; font-size: 0.95rem; white-space: nowrap; }
+        .compact-table th, .compact-table td { padding: 0.65rem 0.55rem; }
         th { background-color: var(--primary-blue); color: white; text-align: left; padding: 1rem; font-weight: 600; }
         td { padding: 1rem; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
         tr:nth-child(even) { background-color: #f8fafc; }
@@ -60,6 +62,16 @@
         .badge { padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; display: inline-block; }
         .paid { background: #dcfce7; color: #166534; }
         .pending { background: #fef3c7; color: #92400e; }
+
+        .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5rem; margin-bottom: 2rem; }
+        .stat-card { background: var(--bg-white); padding: 1.25rem; border-radius: 12px; box-shadow: 0 4px 6px rgba(4,60,188,0.1); border-left: 6px solid var(--primary-blue); }
+        .stat-card h3 { margin: 0 0 0.5rem; font-size: 0.85rem; text-transform: uppercase; color: #475569; }
+        .stat-main { font-size: 1.6rem; font-weight: 800; color: var(--primary-blue); }
+        .stat-sub { font-size: 0.85rem; color: #64748b; margin-top: 0.25rem; }
+        .stat-break { font-size: 0.82rem; color: #334155; margin-top: 0.5rem; border-top: 1px solid #e2e8f0; padding-top: 0.4rem; }
+        .paid-card { border-left-color: #16a34a; }
+        .pending-card { border-left-color: #f59e0b; }
+        .cleared-card { border-left-color: #0284c7; }
 
         @media (max-width: 1024px) { .grid-3-col { grid-template-columns: 1fr 1fr; } }
         @media (max-width: 768px) { .grid-3-col { grid-template-columns: 1fr; } }
@@ -80,6 +92,25 @@
                 <button type="submit" style="background:#f59e0b; width:auto;">📢 Notify All Unbilled</button>
             </form>
             <form method="post" action="/logout" style="margin:0;"><button class="btn-logout">Logout</button></form>
+        </div>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-card paid-card">
+            <h3>💰 Total Collected (Paid)</h3>
+            <div class="stat-main">KSh {{ stats.fmt_paid_kes() }}</div>
+            <div class="stat-sub">(${{ stats.fmt_paid_usd() }}) • {{ stats.paid_count }} payments</div>
+            <div class="stat-break">Water: KSh {{ stats.fmt_water_paid() }} | House Rent: KSh {{ stats.fmt_rent_paid() }}</div>
+        </div>
+        <div class="stat-card pending-card">
+            <h3>⚠️ Outstanding (Need to Pay)</h3>
+            <div class="stat-main">KSh {{ stats.fmt_out_kes() }}</div>
+            <div class="stat-sub">(${{ stats.fmt_out_usd() }}) • {{ stats.unbilled_count }} pending readings</div>
+        </div>
+        <div class="stat-card cleared-card">
+            <h3>✅ Cleared / Settled (No Pay)</h3>
+            <div class="stat-main">KSh {{ stats.fmt_clear_kes() }}</div>
+            <div class="stat-sub">(${{ stats.fmt_clear_usd() }}) • Billed readings</div>
         </div>
     </div>
 
@@ -327,7 +358,7 @@
     </div>
 
     <!-- Manual Payment Entry + Payment History -->
-    <div class="grid-3-col" style="grid-template-columns: 1fr 2fr;">
+    <div style="display: grid; grid-template-columns: 1fr; gap: 1.5rem; min-width 0;">
         <div class="card">
             <h2>Record Manual Payment</h2>
             <form method="post" action="/admin/payments">
@@ -356,6 +387,12 @@
                     <option value="CARD">Card</option>
                 </select>
 
+                <label style="font-size: 0.85rem; font-weight: bold;">Payment Type</label>
+                <select name="payment_type" required>
+                    <option value="WATER">Water Bill</option>
+                    <option value="HOUSE_RENT">House Rent</option>
+                </select>
+
                 <label style="font-size: 0.85rem; font-weight: bold;">Reference Code</label>
                 <input type="text" name="reference_code" placeholder="e.g. MPESA-ABC123" required>
 
@@ -363,12 +400,12 @@
             </form>
         </div>
 
-        <div class="table-container" style="margin-bottom: 0;">
+        <div class="table-container" style="margin-bottom: 0; min-width: 0; width: 100%;">
             <h2>Payment &amp; Billing History</h2>
             {% if payment_history.is_empty() %}
                 <p style="color: #64748b;">No payments recorded yet. Toggle a reading to Billed or record a payment above.</p>
             {% else %}
-            <table>
+            <table class="compact-table" style="font-size: 0.85rem;">
                 <thead>
                     <tr>
                         <th>Date Paid</th>
@@ -383,6 +420,8 @@
                         <th>Method</th>
                         <th>Ref</th>
                         <th>Recorded By</th>
+                        <th>Type</th>
+                        <th>Actions</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -400,6 +439,37 @@
                         <td>{{ p.payment_method }}</td>
                         <td>{{ p.reference_code.as_deref().unwrap_or("-") }}</td>
                         <td>{{ p.recorded_by_name.as_deref().unwrap_or("System") }}</td>
+                        <td>
+                            {% if p.payment_type.as_str() == "HOUSE_RENT" %}
+                                <span class="badge" style="background:#ede9fe;color:#5b21b6;">RENT</span>
+                            {% else %}
+                                <span class="badge" style="background:#e0f2fe;color:#075985;">WATER</span>
+                            {% endif %}
+                        </td>
+                        <td style="white-space:nowrap;">
+                            <details style="display:inline-block;">
+                                <summary style="cursor:pointer; background:#f59e0b; color:#fff; padding:0.25rem 0.5rem; border-radius:4px; font-size:0.78rem; font-weight:bold; list-style:none;">✏️ Amend</summary>
+                                <form method="post" action="/admin/payments/{{ p.id }}/amend" style="margin-top:0.5rem; display:flex; flex-direction:column; gap:0.3rem; min-width:170px; background:#f8fafc; padding:0.5rem; border:1px solid #cbd5e1; border-radius:6px;">
+                                    <input type="number" step="0.01" name="amount_usd" value="{{ p.fmt_usd() }}" placeholder="USD" required style="padding:0.3rem; font-size:0.8rem; margin:0;">
+                                    <input type="number" step="0.01" name="amount_kes" value="{{ p.fmt_kes() }}" placeholder="KES" required style="padding:0.3rem; font-size:0.8rem; margin:0;">
+                                    <select name="payment_type" style="padding:0.3rem; font-size:0.8rem; margin:0;">
+                                        <option value="WATER" {% if p.payment_type.as_str() == "WATER" %}selected{% endif %}>Water Bill</option>
+                                        <option value="HOUSE_RENT" {% if p.payment_type.as_str() == "HOUSE_RENT" %}selected{% endif %}>House Rent</option>
+                                    </select>
+                                    <select name="payment_method" style="padding:0.3rem; font-size:0.8rem; margin:0;">
+                                        <option value="CASH" {% if p.payment_method.as_str() == "CASH" %}selected{% endif %}>Cash</option>
+                                        <option value="MPESA" {% if p.payment_method.as_str() == "MPESA" %}selected{% endif %}>M-Pesa</option>
+                                        <option value="BANK" {% if p.payment_method.as_str() == "BANK" %}selected{% endif %}>Bank</option>
+                                        <option value="CARD" {% if p.payment_method.as_str() == "CARD" %}selected{% endif %}>Card</option>
+                                    </select>
+                                    <input type="text" name="reference_code" value="{{ p.reference_code.as_deref().unwrap_or("") }}" placeholder="Ref" style="padding:0.3rem; font-size:0.8rem; margin:0;">
+                                    <button type="submit" style="padding:0.3rem; font-size:0.78rem; background:#16a34a; margin-top:0;">Save</button>
+                                </form>
+                            </details>
+                            <form method="post" action="/admin/payments/{{ p.id }}/delete" onsubmit="return confirm('Delete this payment record?');" style="display:inline-block; margin-left:0.3rem;">
+                                <button type="submit" style="background:#dc2626; color:#fff; padding:0.25rem 0.5rem; border-radius:4px; font-size:0.78rem; font-weight:bold; width:auto;">🗑️</button>
+                            </form>
+                        </td>
                     </tr>
                     {% endfor %}
                 </tbody>
